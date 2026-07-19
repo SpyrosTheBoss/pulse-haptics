@@ -119,20 +119,34 @@ class HapticTimelineRepository(
         )
     }
 
+    /**
+     * Builds the REFINING-state pulse. Rather than a flat steady beat for the whole time the
+     * precise timeline is still cooking, the pulse period ramps down (and strength ramps up)
+     * over [REFINE_RAMP_MS] -- a window matched to how long full-song decode+analysis usually
+     * takes. The vibrations noticeably tighten up as playback approaches that point, giving a
+     * physical sense of "closing in on the real beat" instead of a static, uninformative pulse
+     * that gives no cue about progress. If precise analysis genuinely takes longer (a long or
+     * slow-to-decode file), the ramp simply holds at its fastest/strongest point rather than
+     * over/under-shooting -- it's a proxy for progress, not a literal one.
+     */
     private fun syntheticPulse(bpm: Float, durationMs: Long): List<HapticEvent> {
-        val periodMs = (60_000f / bpm).toLong().coerceAtLeast(200L)
+        val basePeriodMs = (60_000f / bpm).coerceAtLeast(200f)
         val events = mutableListOf<HapticEvent>()
         var t = 0L
         var beatIndex = 0
         while (t < durationMs) {
+            val rampFraction = (t.toFloat() / REFINE_RAMP_MS).coerceIn(0f, 1f)
             events.add(
                 HapticEvent(
                     timeMs = t,
                     band = HapticBand.BASS,
-                    strength = 0.6f,
+                    strength = REFINE_START_STRENGTH + rampFraction * (REFINE_END_STRENGTH - REFINE_START_STRENGTH),
                     isDownbeat = beatIndex % 4 == 0,
                 ),
             )
+            val periodMs = (basePeriodMs * (1f - rampFraction * (1f - REFINE_MIN_PERIOD_SCALE)))
+                .toLong()
+                .coerceAtLeast(MIN_PULSE_PERIOD_MS)
             t += periodMs
             beatIndex++
         }
@@ -158,5 +172,12 @@ class HapticTimelineRepository(
         // are one small Mutex per song ever analyzed this process lifetime, bounded by library
         // size, which is negligible for an on-device music library.
         private val analysisLocks = ConcurrentHashMap<String, Mutex>()
+
+        // Window the quick-fallback pulse ramps across -- see syntheticPulse() doc.
+        private const val REFINE_RAMP_MS = 4_000f
+        private const val REFINE_MIN_PERIOD_SCALE = 0.45f
+        private const val REFINE_START_STRENGTH = 0.5f
+        private const val REFINE_END_STRENGTH = 0.8f
+        private const val MIN_PULSE_PERIOD_MS = 120L
     }
 }
