@@ -4,10 +4,14 @@ import android.content.Context
 import com.pulse.haptics.audio.HapticTimelineRepository
 import com.pulse.haptics.data.db.PulseDatabase
 import com.pulse.haptics.data.library.MusicLibraryRepository
+import com.pulse.haptics.data.model.Song
 import com.pulse.haptics.data.prefs.PulsePreferences
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import com.pulse.haptics.haptics.HapticComposer
 import com.pulse.haptics.playback.PlayerController
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Small hand-rolled DI container. The app is one screen deep in real
@@ -20,6 +24,18 @@ class ServiceLocator(context: Context) {
 
     val preferences: PulsePreferences by lazy { PulsePreferences(appContext) }
     val musicLibraryRepository: MusicLibraryRepository by lazy { MusicLibraryRepository(appContext) }
+
+    // Single source of truth for the current song list, populated by
+    // LibraryViewModel after each SAF scan. Other screens (e.g. Search)
+    // collect this instead of re-scanning the folder tree themselves --
+    // scanning re-walks SAF and re-runs MediaMetadataRetriever per file, so
+    // it is expensive enough to be worth sharing rather than duplicating.
+    private val _librarySongs = MutableStateFlow<List<Song>>(emptyList())
+    val librarySongs: StateFlow<List<Song>> = _librarySongs.asStateFlow()
+
+    fun updateLibrarySongs(songs: List<Song>) {
+        _librarySongs.value = songs
+    }
 
     val hapticTimelineRepository: HapticTimelineRepository by lazy {
         HapticTimelineRepository(appContext, PulseDatabase.get(appContext).hapticTimelineDao())

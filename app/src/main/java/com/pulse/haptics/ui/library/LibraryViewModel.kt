@@ -70,6 +70,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _ui.value = _ui.value.copy(isScanning = true, hasFolder = true)
         val songs = locator.musicLibraryRepository.scan(uri)
         _ui.value = _ui.value.copy(songs = songs, isScanning = false)
+        locator.updateLibrarySongs(songs)
         enqueuePreAnalysis(songs)
     }
 
