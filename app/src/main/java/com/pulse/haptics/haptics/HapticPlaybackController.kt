@@ -1,5 +1,6 @@
 package com.pulse.haptics.haptics
 
+import com.pulse.haptics.data.model.HapticEvent
 import com.pulse.haptics.data.model.HapticTimeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,22 @@ class HapticPlaybackController(
     private val scope: CoroutineScope,
 ) {
     private var job: Job? = null
+
+    // Guards `timeline` and `nextEventIndex`. Both are written from the main thread via
+    // setTimeline()/seek()/clearTimeline() (driven by PlayerViewModel on song-change or
+    // user seek) and are also read *and* mutated (nextEventIndex++) from the polling loop
+    // in start(), which runs on Dispatchers.Default -- a different thread. A plain
+    // AtomicInteger for nextEventIndex would not be enough on its own: the loop does a
+    // check-then-act (`nextEventIndex < events.size` then `nextEventIndex++`) that must be
+    // atomic *together with* timeline's swap, otherwise a seek() landing between the check
+    // and the increment can have its new index silently clobbered by the loop's stale
+    // increment, or the loop can read an index that no longer matches the just-swapped
+    // timeline. A plain JVM monitor (rather than a suspending Mutex) is used because
+    // seek()/setTimeline()/clearTimeline() are invoked synchronously from the main thread
+    // outside of any coroutine (see PlayerViewModel.seekTo()), and every critical section
+    // below is a handful of field reads/writes with no suspension inside it -- cheap to
+    // hold and uncontended almost all of the time.
+    private val timelineLock = Any()
     private var timeline: HapticTimeline? = null
     private var nextEventIndex = 0
 
@@ -33,35 +50,56 @@ class HapticPlaybackController(
     @Volatile var latencyOffsetMs: Int = -60
 
     fun setTimeline(timeline: HapticTimeline, currentPositionMs: Long) {
-        this.timeline = timeline
-        seek(currentPositionMs)
+        synchronized(timelineLock) {
+            this.timeline = timeline
+            seekLocked(currentPositionMs)
+        }
     }
 
     fun seek(positionMs: Long) {
+        synchronized(timelineLock) {
+            seekLocked(positionMs)
+        }
+    }
+
+    private fun seekLocked(positionMs: Long) {
         val events = timeline?.events ?: return
         nextEventIndex = events.indexOfFirst { it.timeMs >= positionMs }
             .let { if (it < 0) events.size else it }
     }
 
     fun clearTimeline() {
-        timeline = null
-        nextEventIndex = 0
+        synchronized(timelineLock) {
+            timeline = null
+            nextEventIndex = 0
+        }
     }
 
     fun start(positionMsProvider: () -> Long, isPlayingProvider: () -> Boolean) {
         job?.cancel()
         job = scope.launch(Dispatchers.Default) {
             while (isActive) {
-                val tl = timeline
-                if (tl != null && isPlayingProvider()) {
+                if (isPlayingProvider()) {
                     // event fires when positionMs >= event.timeMs + latencyOffsetMs, i.e. once
                     // positionMs - latencyOffsetMs has reached the event's timestamp.
                     val effectivePos = positionMsProvider() - latencyOffsetMs
-                    val events = tl.events
-                    while (nextEventIndex < events.size && events[nextEventIndex].timeMs <= effectivePos) {
-                        val effect = composer.compose(events[nextEventIndex], intensity)
+                    // Keep the locked section limited to the shared-state check/advance --
+                    // composing and firing the effects happens outside the lock so a
+                    // concurrent seek()/setTimeline() from the main thread never has to wait
+                    // on vibrator/composer work, and the common case (no event due this
+                    // tick) does no allocation at all.
+                    var dueEvents: MutableList<HapticEvent>? = null
+                    synchronized(timelineLock) {
+                        val events = timeline?.events ?: return@synchronized
+                        while (nextEventIndex < events.size && events[nextEventIndex].timeMs <= effectivePos) {
+                            (dueEvents ?: mutableListOf<HapticEvent>().also { dueEvents = it })
+                                .add(events[nextEventIndex])
+                            nextEventIndex++
+                        }
+                    }
+                    dueEvents?.forEach { event ->
+                        val effect = composer.compose(event, intensity)
                         if (effect != null) vibrate(effect)
-                        nextEventIndex++
                     }
                 }
                 delay(POLL_INTERVAL_MS)
