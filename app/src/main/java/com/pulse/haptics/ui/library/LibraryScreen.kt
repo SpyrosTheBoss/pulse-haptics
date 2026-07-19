@@ -64,6 +64,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     playerViewModel: PlayerViewModel,
     onOpenPlayer: () -> Unit,
+    onOpenSearch: () -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
     val playback by playerViewModel.playbackState.collectAsState()
@@ -78,7 +79,7 @@ fun LibraryScreen(
                 title = { Text(stringResource(R.string.library_title)) },
                 actions = {
                     IconButton(
-                        onClick = { /* TODO(coordinator): navigate to Search screen once merged */ },
+                        onClick = onOpenSearch,
                     ) {
                         Icon(Icons.Filled.Search, contentDescription = "Search")
                     }

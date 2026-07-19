@@ -17,12 +17,16 @@ import com.pulse.haptics.ui.library.LibraryScreen
 import com.pulse.haptics.ui.library.LibraryViewModel
 import com.pulse.haptics.ui.player.PlayerScreen
 import com.pulse.haptics.ui.player.PlayerViewModel
+import com.pulse.haptics.ui.queue.QueueScreen
+import com.pulse.haptics.ui.queue.QueueViewModel
+import com.pulse.haptics.ui.search.SearchScreen
+import com.pulse.haptics.ui.search.SearchViewModel
+import com.pulse.haptics.ui.settings.SettingsScreen
+import com.pulse.haptics.ui.settings.SettingsViewModel
 
 /**
  * Reserved route names for the app's top-level (bottom-nav) destinations plus
- * the full-screen player. Search/Queue/Settings are declared here so the
- * bottom bar and other units can reference stable route constants, but their
- * `composable(...)` destinations are intentionally not registered yet.
+ * the full-screen player.
  */
 object Routes {
     const val LIBRARY = "library"
@@ -73,6 +77,7 @@ fun PulseNavHost() {
                     viewModel = libraryViewModel,
                     playerViewModel = playerViewModel,
                     onOpenPlayer = { navController.navigate(Routes.PLAYER) },
+                    onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 )
             }
             composable(Routes.PLAYER) {
@@ -81,7 +86,31 @@ fun PulseNavHost() {
                     onBack = { navController.popBackStack() },
                 )
             }
-            // TODO(coordinator): wire in SearchScreen/QueueScreen/SettingsScreen once merged
+            composable(Routes.SEARCH) {
+                val searchViewModel: SearchViewModel = viewModel()
+                SearchScreen(
+                    viewModel = searchViewModel,
+                    onSongClick = { song ->
+                        playerViewModel.playQueue(listOf(song), 0)
+                        navController.navigate(Routes.PLAYER)
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.QUEUE) {
+                val queueViewModel: QueueViewModel = viewModel()
+                QueueScreen(
+                    viewModel = queueViewModel,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.SETTINGS) {
+                val settingsViewModel: SettingsViewModel = viewModel()
+                SettingsScreen(
+                    viewModel = settingsViewModel,
+                    onBack = { navController.popBackStack() },
+                )
+            }
         }
     }
 }
