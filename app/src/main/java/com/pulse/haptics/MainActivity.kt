@@ -1,14 +1,23 @@
 package com.pulse.haptics
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.pulse.haptics.ui.PulseNavHost
+import com.pulse.haptics.ui.onboarding.OnboardingScreen
 import com.pulse.haptics.ui.theme.PulseTheme
+
+private const val ONBOARDING_PREFS_NAME = "pulse_onboarding"
+private const val ONBOARDING_COMPLETED_KEY = "completed"
 
 class MainActivity : ComponentActivity() {
 
@@ -20,9 +29,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestRuntimePermissionsIfNeeded()
 
+        val onboardingPrefs = getSharedPreferences(ONBOARDING_PREFS_NAME, Context.MODE_PRIVATE)
+        val onboardingAlreadyCompleted = onboardingPrefs.getBoolean(ONBOARDING_COMPLETED_KEY, false)
+
         setContent {
+            var showOnboarding by remember { mutableStateOf(!onboardingAlreadyCompleted) }
+
             PulseTheme {
-                PulseNavHost()
+                if (showOnboarding) {
+                    OnboardingScreen(
+                        onGetStarted = {
+                            onboardingPrefs.edit().putBoolean(ONBOARDING_COMPLETED_KEY, true).apply()
+                            showOnboarding = false
+                        },
+                    )
+                } else {
+                    PulseNavHost()
+                }
             }
         }
     }
