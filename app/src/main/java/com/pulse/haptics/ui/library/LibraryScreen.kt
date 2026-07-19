@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -45,8 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
@@ -56,7 +55,7 @@ import com.pulse.haptics.R
 import com.pulse.haptics.data.model.Song
 import com.pulse.haptics.ui.components.MiniPlayer
 import com.pulse.haptics.ui.player.PlayerViewModel
-import kotlin.math.absoluteValue
+import com.pulse.haptics.ui.theme.gradientArtBrush
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -206,14 +205,16 @@ private fun SongCard(song: Song, onClick: () -> Unit) {
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .background(songCoverBrush(song)),
-                contentAlignment = Alignment.Center,
+                    .background(gradientArtBrush(song.id)),
             ) {
                 Icon(
                     imageVector = Icons.Filled.MusicNote,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.aspectRatio(1f).padding(32.dp),
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .size(28.dp),
                 )
             }
             Column(modifier = Modifier.padding(12.dp)) {
@@ -233,34 +234,4 @@ private fun SongCard(song: Song, onClick: () -> Unit) {
             }
         }
     }
-}
-
-/** Curated purple/teal/tertiary-accent palette used to derive deterministic per-song "cover art." */
-private val CoverPalette = listOf(
-    Color(0xFF7C5CFF),
-    Color(0xFF00D3B4),
-    Color(0xFFB967FF),
-    Color(0xFFFF6F91),
-    Color(0xFF5CC8FF),
-    Color(0xFFFFC145),
-    Color(0xFF4ADE80),
-    Color(0xFFFF9D5C),
-)
-
-/**
- * Deterministically derives a linear gradient "cover" from a hash of the song's id so the same
- * track always renders the same artwork without any image loading library or network access.
- */
-private fun songCoverBrush(song: Song): Brush {
-    val hash = song.id.hashCode().absoluteValue
-    val startIndex = hash % CoverPalette.size
-    var endIndex = (hash / CoverPalette.size) % CoverPalette.size
-    if (endIndex == startIndex) {
-        endIndex = (endIndex + 1) % CoverPalette.size
-    }
-    return Brush.linearGradient(
-        colors = listOf(CoverPalette[startIndex], CoverPalette[endIndex]),
-        start = Offset.Zero,
-        end = Offset.Infinite,
-    )
 }

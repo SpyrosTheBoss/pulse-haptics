@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
@@ -56,8 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
-import kotlin.math.min
+import com.pulse.haptics.ui.theme.gradientArtBrush
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -78,7 +79,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     )
 
     val coverBrush = remember(playback.currentSong?.id) {
-        gradientCoverBrush(playback.currentSong?.id ?: playback.currentSong?.title ?: "pulse")
+        gradientArtBrush(playback.currentSong?.id ?: playback.currentSong?.title ?: "pulse")
     }
 
     Scaffold(
@@ -133,6 +134,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -143,7 +145,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                 ) {
                     AmbientVisualizer(
                         intensity = intensity,
-                        active = hapticStatus == HapticStatus.READY,
+                        active = hapticStatus == HapticStatus.READY || hapticStatus == HapticStatus.REFINING,
                         analyzing = hapticStatus == HapticStatus.ANALYZING,
                     )
                     Icon(
@@ -355,28 +357,11 @@ private fun VibrationTimingSlider(valueMs: Int, onValueChangeFinished: (Int) -> 
 private fun HapticStatusLabel(status: HapticStatus) {
     val text = when (status) {
         HapticStatus.IDLE -> ""
-        HapticStatus.ANALYZING -> "Tuning haptics to this track…"
+        HapticStatus.ANALYZING -> "Finding the beat…"
+        HapticStatus.REFINING -> "Haptics on — refining timing…"
         HapticStatus.READY -> "Haptics locked to the beat"
     }
     if (text.isNotEmpty()) {
         Text(text = text, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f))
     }
-}
-
-/** Curated palette the deterministic gradient draws from -- kept local since this unit must not depend on other units' theme files. */
-private val CoverPalette = listOf(
-    Color(0xFF7C5CFF),
-    Color(0xFF00D3B4),
-    Color(0xFFFF6584),
-    Color(0xFFFFB84C),
-    Color(0xFF4C6FFF),
-    Color(0xFF00B8D9),
-)
-
-/** Deterministic per-song gradient so every track gets a distinct, consistent "cover" without any image asset. */
-private fun gradientCoverBrush(seed: String): Brush {
-    val hash = abs(seed.hashCode())
-    val first = CoverPalette[hash % CoverPalette.size]
-    val second = CoverPalette[(hash / CoverPalette.size) % CoverPalette.size]
-    return Brush.linearGradient(colors = listOf(first, second))
 }

@@ -36,16 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pulse.haptics.ui.theme.gradientArtBrush
 import androidx.compose.ui.zIndex
 import com.pulse.haptics.data.model.Song
-import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
 private val QueueRowHeight = 72.dp
@@ -163,14 +161,14 @@ private fun QueueRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(songCoverBrush(song)),
+                .background(gradientArtBrush(song.id)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Filled.MusicNote,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(20.dp),
+                tint = Color.White.copy(alpha = 0.35f),
+                modifier = Modifier.size(18.dp),
             )
         }
 
@@ -218,30 +216,4 @@ private fun QueueRow(
                 },
         )
     }
-}
-
-/** Curated palette used to derive deterministic per-song "cover" gradients for queue rows. */
-private val CoverPalette = listOf(
-    Color(0xFF7C5CFF),
-    Color(0xFF00D3B4),
-    Color(0xFFB967FF),
-    Color(0xFFFF6F91),
-    Color(0xFF5CC8FF),
-    Color(0xFFFFC145),
-    Color(0xFF4ADE80),
-    Color(0xFFFF9D5C),
-)
-
-private fun songCoverBrush(song: Song): Brush {
-    val hash = song.id.hashCode().absoluteValue
-    val startIndex = hash % CoverPalette.size
-    var endIndex = (hash / CoverPalette.size) % CoverPalette.size
-    if (endIndex == startIndex) {
-        endIndex = (endIndex + 1) % CoverPalette.size
-    }
-    return Brush.linearGradient(
-        colors = listOf(CoverPalette[startIndex], CoverPalette[endIndex]),
-        start = Offset.Zero,
-        end = Offset.Infinite,
-    )
 }

@@ -27,25 +27,21 @@ import kotlin.math.abs
 fun gradientArtBrush(seed: String): Brush {
     val hash = stableHash(seed)
     val palette = GradientPalette
+    val size = palette.size
 
-    val firstIndex = Math.floorMod(hash, palette.size)
-    val secondIndex = Math.floorMod(hash / palette.size, palette.size).let {
-        if (it == firstIndex) (it + 1) % palette.size else it
-    }
-    val useThirdColor = (hash and 1) == 0
-    val thirdIndex = Math.floorMod(hash / (palette.size * palette.size), palette.size)
-
-    val colors = buildList {
-        add(palette[firstIndex])
-        if (useThirdColor && thirdIndex != firstIndex && thirdIndex != secondIndex) {
-            add(palette[thirdIndex])
-        }
-        add(palette[secondIndex])
-    }
+    // Colors are only ever paired with their circular neighbor (see the ordering
+    // comment on GradientPalette), never picked independently -- that keeps every
+    // generated cover an analogous, on-brand duotone (teal-into-violet,
+    // violet-into-magenta, coral-into-amber, ...) instead of the clashing
+    // combinations a fully random pairing produces (e.g. amber directly against
+    // magenta). The direction of the pair still varies with the hash for variety.
+    val startIndex = Math.floorMod(hash, size)
+    val step = if ((hash and 1) == 0) 1 else -1
+    val endIndex = Math.floorMod(startIndex + step, size)
 
     // Derive a pseudo-random diagonal direction from the hash so gradients aren't
     // all rendered top-left-to-bottom-right.
-    val angleBucket = Math.floorMod(hash / 7, 4)
+    val angleBucket = Math.floorMod(hash / size, 4)
     val (start, end) = when (angleBucket) {
         0 -> Offset(0f, 0f) to Offset(1f, 1f)
         1 -> Offset(1f, 0f) to Offset(0f, 1f)
@@ -54,7 +50,7 @@ fun gradientArtBrush(seed: String): Brush {
     }
 
     return Brush.linearGradient(
-        colors = colors,
+        colors = listOf(palette[startIndex], palette[endIndex]),
         start = start,
         end = end,
     )

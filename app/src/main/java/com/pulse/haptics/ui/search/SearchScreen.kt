@@ -30,41 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulse.haptics.data.model.Song
-
-/**
- * Curated palette pairs used to derive a deterministic gradient "cover" for a
- * song when no artwork is available -- matches the visual weight of the
- * album-art treatment used elsewhere without pulling in an image loader.
- */
-private val gradientPalette = listOf(
-    Color(0xFF6A11CB) to Color(0xFF2575FC),
-    Color(0xFFEE0979) to Color(0xFFFF6A00),
-    Color(0xFF11998E) to Color(0xFF38EF7D),
-    Color(0xFFF7971E) to Color(0xFFFFD200),
-    Color(0xFF8E2DE2) to Color(0xFF4A00E0),
-    Color(0xFF16222A) to Color(0xFF3A6073),
-    Color(0xFFFF416C) to Color(0xFFFF4B2B),
-    Color(0xFF00C6FF) to Color(0xFF0072FF),
-)
-
-/** Deterministic hash of a song's identity -> a brush from [gradientPalette]. */
-private fun songGradient(song: Song): Brush {
-    val key = song.id.ifBlank { song.title }
-    val hash = key.fold(0) { acc, c -> acc * 31 + c.code }
-    val index = Math.floorMod(hash, gradientPalette.size)
-    val (start, end) = gradientPalette[index]
-    return Brush.linearGradient(
-        colors = listOf(start, end),
-        start = Offset(0f, 0f),
-        end = Offset(1f, 1f),
-    )
-}
+import com.pulse.haptics.ui.theme.gradientArtBrush
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -145,7 +114,7 @@ private fun SearchResultRow(song: Song, onClick: () -> Unit) {
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(songGradient(song)),
+                    .background(gradientArtBrush(song.id.ifBlank { song.title })),
             )
         },
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),

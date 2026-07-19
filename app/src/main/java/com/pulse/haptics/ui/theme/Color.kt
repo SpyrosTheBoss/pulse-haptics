@@ -158,13 +158,22 @@ object PulseLightTones {
     val surfaceContainerHighest = SurfaceContainerHighestLight
 }
 
-/** Raw gradient palette (not tied to light/dark) for use in [GradientArt.kt]. */
+/**
+ * Raw gradient palette (not tied to light/dark) for use in [GradientArt.kt].
+ *
+ * Ordered around the hue wheel (teal -> violet -> magenta -> coral -> amber ->
+ * back to teal) rather than grouped by role, because [gradientArtBrush] only ever
+ * pairs a color with its circular neighbor here. That guarantees every generated
+ * cover is an analogous duotone -- teal bleeding into violet, magenta into coral,
+ * amber into teal (a warm/cool "sunset" pairing, deliberate and still harmonious)
+ * -- and never a clashing pair like amber directly against magenta.
+ */
 val GradientPalette = listOf(
-    SeedPrimary,
-    SeedSecondary,
-    SeedTertiary,
-    Color(0xFF4F359E), // deep violet
+    SeedSecondary, // teal
     Color(0xFF00877A), // deep teal
+    Color(0xFF4F359E), // deep violet
+    SeedPrimary, // violet
     Color(0xFFB9497C), // muted magenta
+    SeedTertiary, // coral/pink
     Color(0xFFFFA357), // amber highlight
 )

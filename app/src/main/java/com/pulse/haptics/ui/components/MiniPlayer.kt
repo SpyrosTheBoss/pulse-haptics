@@ -36,41 +36,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulse.haptics.playback.PlaybackUiState
-import kotlin.math.abs
-
-/** Curated palette used to derive deterministic gradient "cover art" thumbnails. */
-private val CoverPalette = listOf(
-    Color(0xFF7C5CFF),
-    Color(0xFF00D3B4),
-    Color(0xFFFF6FA8),
-    Color(0xFFFFB86B),
-    Color(0xFF4DA1FF),
-    Color(0xFF9C6BFF),
-    Color(0xFF2FE0C0),
-    Color(0xFFFF8A5C),
-)
-
-/**
- * Builds a small deterministic gradient brush from a hash of the song's id/title so every
- * song gets a stable, distinct "cover" without any image loading library.
- */
-private fun coverBrush(seed: String): Brush {
-    val hash = abs(seed.hashCode())
-    val first = CoverPalette[hash % CoverPalette.size]
-    val second = CoverPalette[(hash / CoverPalette.size) % CoverPalette.size]
-    return Brush.linearGradient(
-        colors = listOf(first, second),
-        start = Offset(0f, 0f),
-        end = Offset(1f, 1f),
-    )
-}
+import com.pulse.haptics.ui.theme.gradientArtBrush
 
 /**
  * Slim, floating now-playing bar shown above the bottom navigation. Redesigned with a
@@ -147,7 +118,7 @@ fun MiniPlayer(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(coverBrush(coverSeed)),
+                            .background(gradientArtBrush(coverSeed)),
                     )
 
                     Column(

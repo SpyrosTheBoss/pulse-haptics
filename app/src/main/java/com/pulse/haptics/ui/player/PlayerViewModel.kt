@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-enum class HapticStatus { IDLE, ANALYZING, READY }
+enum class HapticStatus { IDLE, ANALYZING, REFINING, READY }
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -78,10 +78,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 // haptic analysis: bulk background pre-warming of the rest of the library
                 // would otherwise compete with it and stall this song's own analysis.
                 WorkManager.getInstance(getApplication()).cancelAllWorkByTag(LibraryViewModel.TAG_PREWARM)
+                // ANALYZING covers only the brief gap before any timeline exists yet (no haptics
+                // firing at all). The instant the quick/estimated timeline lands, haptics are
+                // already playing off it -- that's REFINING, not "tuning," since a beat pattern
+                // is genuinely active on-screen and under the finger. READY only once the precise,
+                // fully-analyzed timeline replaces it.
                 _hapticStatus.value = HapticStatus.ANALYZING
                 locator.hapticTimelineRepository.timelineFlow(song).collectLatest { timeline ->
                     hapticController.setTimeline(timeline, player.currentPositionMs())
-                    _hapticStatus.value = if (timeline.precise) HapticStatus.READY else HapticStatus.ANALYZING
+                    _hapticStatus.value = if (timeline.precise) HapticStatus.READY else HapticStatus.REFINING
                 }
             }
         }
