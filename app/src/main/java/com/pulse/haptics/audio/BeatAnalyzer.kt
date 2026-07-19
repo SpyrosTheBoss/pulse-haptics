@@ -6,10 +6,14 @@ import com.pulse.haptics.data.model.HapticTimeline
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * On-device beat/onset detector. Filters the signal down to the bass band
@@ -38,14 +42,46 @@ import kotlin.math.sin
  * No FFT or external DSP library required -- everything here is a handful
  * of second-order IIR filters and a sliding-window energy comparison, cheap
  * enough to run as a one-shot background analysis pass.
+ *
+ * v5: two additions on top of v4's bass+treble channels, aimed at the "premium,
+ * locked-in" feel rather than a "reactive" one:
+ *
+ *  1. Beat-grid quantization. Raw onset acceptance (energy crosses threshold) always
+ *     has a few milliseconds of jitter relative to the "true" beat -- a kick that's
+ *     detected 20ms early or late because of where analysis windows happened to fall.
+ *     Humans read that jitter as the haptics *reacting* to the music a beat behind,
+ *     rather than *being* the beat. Once tempo is known, bass onsets (the primary
+ *     pulse -- see quantizeToBeatGrid/estimateBeatGridPhase below) are snapped onto a
+ *     regular beat-period grid, but only when (a) a confident grid phase could be
+ *     established at all, and (b) the individual onset is close enough to a grid line
+ *     that snapping it there is obviously "the same beat, mistimed" rather than "a
+ *     different, syncopated hit that doesn't belong on this grid line."
+ *  2. Downbeat selection now uses that same grid (with a graceful fallback) instead of
+ *     blindly flagging every 4th detected onset -- see markDownbeats.
+ *
+ * Deliberately scoped to the bass channel only: treble's hits are a faster subdivision
+ * layer (hi-hats/snare articulation, not once-per-bar downbeats), so a beat-period grid
+ * isn't the right grid for them, and forcing one on would risk undoing v4's carefully
+ * separate treble tuning for no benefit.
  */
 object BeatAnalyzer {
 
     /** Bump whenever detection tuning changes, so cached timelines from an older version are re-analyzed. */
-    const val ANALYSIS_VERSION = 4
+    const val ANALYSIS_VERSION = 5
 
     private const val WINDOW_MS = 23f // ~1024 samples at 44.1kHz
     private const val HISTORY_WINDOWS = 43 // ~1s of history for the local-average baseline
+    // v5 edge-case check (no change made -- documenting why): at the 60 BPM ballad floor the
+    // half-beat refractory computed in `analyze()` is 500ms, far above this 180ms floor, so the
+    // floor never engages there and a legitimate secondary hit up to ~500ms after the last one
+    // still gets through -- that's just the ordinary half-beat rule at any tempo, nothing
+    // ballad-specific to fix. At the 190 BPM fast-electronic ceiling, half a beat is ~157.9ms,
+    // *below* this floor, so the floor does engage and lengthens the refractory to 180ms. That
+    // sounds like it could choke rapid kicks, but 180ms sits *between* the 16th-note (~78.9ms)
+    // and 8th-note (~157.9ms) intervals at that tempo -- so straight 8th-note kick patterns
+    // (common in trance/hardstyle four-on-the-floor at this range) get cleanly decimated to a
+    // steady quarter-note pulse rather than dropped erratically. That's exactly the "sparse,
+    // on-the-beat, not a buzz" outcome this floor was tuned for in v1, so it's left unchanged.
     private const val MIN_BASS_REFRACTORY_MS = 180L
 
     // v4: upper-band (snare/hi-hat) channel. Centered at 3.5kHz with a fairly
@@ -58,10 +94,25 @@ object BeatAnalyzer {
     // Hi-hats/snares repeat much faster than kicks (16th-note hats are common
     // even in mid-tempo tracks), so the refractory has to be far shorter than
     // bass's half-beat rule or it would silently drop most of the pattern.
-    // A quarter of a beat (capped with a low absolute floor) lets 16th notes
+    // A fraction of a beat (capped with a low absolute floor) lets 16th notes
     // through at typical tempos while still deduping a single transient's
     // ringout across consecutive analysis windows.
     private const val MIN_TREBLE_REFRACTORY_MS = 70L
+    // v5: this used to be a flat 0.25 (one quarter-beat). That's *exactly* the
+    // mathematical spacing of a 16th note (4 per beat), which sounds right in theory but
+    // is a bad number in practice: at the fastest supported tempo (190 BPM, the densest
+    // "electronic/16th-note hi-hat" case the tuning brief called out), a real 16th-note
+    // pattern is spaced ~78.9ms apart, and 0.25 * beatPeriod computes to that same ~78.9ms
+    // -- i.e. the refractory sits exactly on top of the interval it's supposed to be
+    // shorter than. Window quantization (~23ms buckets, see WINDOW_MS) and ordinary timing
+    // jitter mean real onsets land randomly on either side of that knife-edge, so every
+    // other 16th note flickers in and out unpredictably instead of reading as a clean,
+    // consistent pattern. Dropping to 0.2 (a fifth of a beat, ~63.2ms at 190 BPM) gives
+    // ~20% headroom below the exact 16th-note boundary at any tempo in range, so genuine
+    // 16th-note hits pass consistently, while staying comfortably above a single
+    // transient's ringout duration -- it doesn't reopen the buzz problem the band-pass
+    // filter and sensitivity floor were tuned to fix.
+    private const val TREBLE_REFRACTORY_BEAT_FRACTION = 0.2f
     // Cymbal wash and vocal sibilance sit in/near this band too, so the
     // treble channel needs a stricter (higher) sensitivity floor than bass's
     // 1.3 -- otherwise it fires on every bit of shimmer instead of just the
@@ -74,6 +125,23 @@ object BeatAnalyzer {
     // bass strength floor (0.55) rather than sharing or overlapping it.
     private const val TREBLE_STRENGTH_MIN = 0.25f
     private const val TREBLE_STRENGTH_MAX = 0.5f
+
+    // v5: beat-grid quantization tuning (see estimateBeatGridPhase / quantizeToBeatGrid).
+    // Bounded snap distance: only pull an onset onto the grid if it's already close to it.
+    // 15% of a beat period is generous enough to absorb real detection jitter (a handful of
+    // milliseconds to a few tens of ms, depending on tempo) but tight enough that a hit
+    // genuinely placed on an off-beat 8th/16th subdivision -- which sits ~25-50% of a beat
+    // away from the nearest quarter-beat grid line -- is left alone rather than getting
+    // dragged onto the wrong beat and distorting the rhythm.
+    private const val GRID_SNAP_MAX_FRACTION = 0.15f
+    // Minimum circular-mean resultant length (0..1) required before trusting an estimated
+    // grid phase at all. 1.0 means every onset landed on the exact same phase (a tight,
+    // mechanically consistent groove); 0.0 means onset phases are uniformly scattered across
+    // the beat period (no discernible grid -- free-tempo, ambient, or too few onsets to tell).
+    // 0.5 is a deliberately conservative bar: below it we'd be locking onto a grid the onsets
+    // themselves don't actually agree on, which would make quantization actively *worse* than
+    // leaving the raw (jittery but honest) onset times alone.
+    private const val GRID_PHASE_CONCENTRATION_MIN = 0.5f
 
     // Parallelized bass/treble analysis: DSP compute isn't the dominant cost here (decode
     // is), but the bass and treble chains only share the input `mono` array -- they don't
@@ -121,7 +189,13 @@ object BeatAnalyzer {
                 strengthMin = 0.55f,
                 strengthMax = 1f,
             )
-            bpm to bassEvents
+
+            // v5: snap the primary bass pulse onto a beat-synchronous grid so the haptics feel
+            // "locked in" rather than reactive -- see quantizeToBeatGrid for the full reasoning.
+            // Runs inside the same async as everything else it depends on (bpm, bassEvents),
+            // so it doesn't add any extra synchronization to the existing parallel split above.
+            val (quantizedBassEvents, beatGridPhase) = quantizeToBeatGrid(bassEvents, bpm)
+            Triple(bpm, quantizedBassEvents, beatGridPhase)
         }
 
         // v4: second, lighter channel on the snare/hi-hat transient band. Same
@@ -134,10 +208,11 @@ object BeatAnalyzer {
             windowEnergies(treble, windowSize)
         }
 
-        val (bpm, bassEvents) = bassDeferred.await()
+        val (bpm, bassEvents, beatGridPhase) = bassDeferred.await()
         val trebleEnergies = trebleEnergiesDeferred.await()
 
-        val trebleRefractoryMs = ((60_000f / bpm) * 0.25f).toLong().coerceAtLeast(MIN_TREBLE_REFRACTORY_MS)
+        val trebleRefractoryMs = ((60_000f / bpm) * TREBLE_REFRACTORY_BEAT_FRACTION)
+            .toLong().coerceAtLeast(MIN_TREBLE_REFRACTORY_MS)
         val trebleEvents = detectOnsets(
             energies = trebleEnergies,
             windowSize = windowSize,
@@ -154,7 +229,7 @@ object BeatAnalyzer {
         // them, unchanged from v3); treble onsets are fused in as a lighter secondary
         // layer, sorted together into a single timeline.
         val events = (bassEvents + trebleEvents).toMutableList()
-        markDownbeats(events)
+        markDownbeats(events, beatPeriodMs = 60_000f / bpm, phase = beatGridPhase)
 
         HapticTimeline(
             songId = "",
@@ -309,12 +384,130 @@ object BeatAnalyzer {
         return bpm.coerceIn(60f, 190f)
     }
 
-    private fun markDownbeats(events: MutableList<HapticEvent>) {
+    // v5: replaces v4's `i % 4 == 0` with two strategies, preferring the grid-aware one:
+    //  - When a beat-grid phase was established (see estimateBeatGridPhase), every bass
+    //    onset's absolute beat index is known: round((t - phase) / beatPeriodMs). Bucketing
+    //    onsets by beatIndex % 4 gives four residue classes, one of which is "beat 1 of the
+    //    bar" for the *whole track*. In real 4/4 material the kick pattern accents the
+    //    downbeat far more consistently than beats 2/3/4, so summing onset strength per
+    //    residue class and picking the strongest class is a genuine proxy for which class is
+    //    actually bar-1 -- and it's applied uniformly for the whole song, rather than
+    //    restarting the count at whatever onset happened to be detected first. That's what
+    //    made v4's naive modulo fragile: a pickup note before the first full bar, or a single
+    //    missed onset anywhere earlier in the track, silently shifted every downbeat after it
+    //    by one position.
+    //  - When no reliable phase could be established (sparse, syncopated, rubato, or simply
+    //    too few onsets -- see the concentration check in estimateBeatGridPhase), fall back to
+    //    positional grouping like v4, but still pick the *strongest* onset within each group of
+    //    4 instead of blindly the first. That's a strictly better approximation than v4 even
+    //    without a grid, and a safe degrade path for material the grid logic can't help with.
+    private fun markDownbeats(events: MutableList<HapticEvent>, beatPeriodMs: Float, phase: Float?) {
         val bassIndices = events.indices.filter { events[it].band == HapticBand.BASS }
             .sortedBy { events[it].timeMs }
-        bassIndices.forEachIndexed { i, idx ->
-            if (i % 4 == 0) events[idx] = events[idx].copy(isDownbeat = true)
+        if (bassIndices.isEmpty()) return
+
+        if (phase != null && beatPeriodMs > 0f) {
+            val classStrength = FloatArray(4)
+            val classMembers = Array(4) { mutableListOf<Int>() }
+            for (idx in bassIndices) {
+                val beatIndex = round((events[idx].timeMs - phase) / beatPeriodMs).toInt()
+                // Kotlin's `%` keeps the sign of the dividend, so a negative beatIndex (an
+                // onset that landed before the grid's phase-0 reference point) needs the
+                // extra `+ 4) % 4` to fold back into [0, 3] instead of yielding -1..-3.
+                val residue = ((beatIndex % 4) + 4) % 4
+                classStrength[residue] += events[idx].strength
+                classMembers[residue].add(idx)
+            }
+            val downbeatClass = (0..3).maxByOrNull { classStrength[it] } ?: 0
+            for (idx in classMembers[downbeatClass]) {
+                events[idx] = events[idx].copy(isDownbeat = true)
+            }
+        } else {
+            var i = 0
+            while (i < bassIndices.size) {
+                val group = bassIndices.subList(i, min(i + 4, bassIndices.size))
+                val strongestIdx = group.maxByOrNull { events[it].strength } ?: group.first()
+                events[strongestIdx] = events[strongestIdx].copy(isDownbeat = true)
+                i += 4
+            }
         }
+    }
+
+    // v5: establishes *where* the beat grid sits in time, not just how long a beat is.
+    // Autocorrelation (estimateBpm/estimateBpmWithDrift) only gives the period; it's phase-blind
+    // by construction (it correlates the signal with a *shifted copy of itself*, so any
+    // consistent phase offset cancels out). To quantize onsets onto a grid we also need the
+    // offset -- the actual point in time a "beat" grid line falls on.
+    //
+    // Approach: fold every onset's timestamp into its residual position within one beat period
+    // (timeMs mod beatPeriodMs), which is a value on a *circle* (0 and beatPeriodMs are the same
+    // point, wrapping around) -- so a plain arithmetic mean would be wrong (e.g. residuals
+    // clustered right around the wraparound point, like 2ms and 998ms out of a 1000ms period,
+    // average to 500ms, exactly the wrong answer). Circular statistics handle this correctly:
+    // map each residual onto the unit circle as an angle, take the (strength-weighted) mean of
+    // those unit vectors, and convert the resulting angle back into a time offset. The strongest,
+    // most rhythmically consistent onsets dominate the estimate, which is exactly "the
+    // strongest/most consistent onset cluster's phase" the grid should be built from.
+    private fun estimateBeatGridPhase(events: List<HapticEvent>, beatPeriodMs: Float): Float? {
+        if (events.isEmpty() || beatPeriodMs <= 0f) return null
+        var sumCos = 0.0
+        var sumSin = 0.0
+        var totalWeight = 0.0
+        for (ev in events) {
+            val residual = ev.timeMs.toFloat() % beatPeriodMs
+            val theta = 2.0 * PI * (residual / beatPeriodMs)
+            // Louder hits are more reliable indicators of true beat placement than quiet ones
+            // that barely cleared the onset threshold, so weight the circular mean by strength.
+            // The coerceAtLeast keeps every onset contributing at least a small amount (avoids a
+            // zero-weight point silently vanishing from the estimate if strength were ever 0).
+            val weight = ev.strength.toDouble().coerceAtLeast(0.01)
+            sumCos += weight * cos(theta)
+            sumSin += weight * sin(theta)
+            totalWeight += weight
+        }
+        if (totalWeight <= 0.0) return null
+
+        val meanCos = sumCos / totalWeight
+        val meanSin = sumSin / totalWeight
+        // Resultant vector length: 1.0 = every onset lands on the same phase (a tight,
+        // mechanically consistent groove); 0.0 = phases are uniformly scattered around the
+        // circle (no discernible grid -- free-tempo or too little material to tell). Below
+        // GRID_PHASE_CONCENTRATION_MIN we deliberately refuse to guess a phase rather than lock
+        // onto one the onsets themselves don't actually agree on.
+        val concentration = sqrt(meanCos * meanCos + meanSin * meanSin)
+        if (concentration < GRID_PHASE_CONCENTRATION_MIN) return null
+
+        var phaseAngle = atan2(meanSin, meanCos)
+        if (phaseAngle < 0.0) phaseAngle += 2.0 * PI
+        return (phaseAngle / (2.0 * PI) * beatPeriodMs).toFloat()
+    }
+
+    // v5: snaps each bass onset onto the nearest beat-grid line established by
+    // estimateBeatGridPhase, bounded so a genuinely syncopated hit isn't dragged onto the wrong
+    // beat. Returns the (possibly unchanged) event list alongside the phase that was used, so
+    // markDownbeats can reuse the same grid rather than re-deriving it.
+    private fun quantizeToBeatGrid(bassEvents: List<HapticEvent>, bpm: Float): Pair<List<HapticEvent>, Float?> {
+        if (bassEvents.isEmpty()) return bassEvents to null
+        val beatPeriodMs = 60_000f / bpm
+        val phase = estimateBeatGridPhase(bassEvents, beatPeriodMs) ?: return bassEvents to null
+
+        val maxSnapMs = beatPeriodMs * GRID_SNAP_MAX_FRACTION
+        val snapped = bassEvents.map { ev ->
+            val periodsFromPhase = (ev.timeMs - phase) / beatPeriodMs
+            val nearestGridTimeMs = phase + round(periodsFromPhase) * beatPeriodMs
+            val delta = nearestGridTimeMs - ev.timeMs
+            if (abs(delta) <= maxSnapMs) {
+                // coerceAtLeast(0f): a very early onset snapping to a grid line that lands
+                // slightly before t=0 (possible only when the onset itself is within
+                // maxSnapMs of the start of the track) must not produce a negative timestamp.
+                ev.copy(timeMs = nearestGridTimeMs.coerceAtLeast(0f).toLong())
+            } else {
+                // Outside the snap window -- treat as a real, deliberately syncopated hit and
+                // leave its original (jittery but honest) timestamp alone.
+                ev
+            }
+        }
+        return snapped to phase
     }
 }
 
