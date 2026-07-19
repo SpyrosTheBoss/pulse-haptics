@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pulse</string>
+    <string name="library_title">Your Library</string>
+    <string name="pick_folder">Choose music folder</string>
+    <string name="no_songs">No songs yet. Choose a folder to get started.</string>
+    <string name="haptics_analyzing">Tuning haptics…</string>
+    <string name="haptics_ready">Haptics ready</string>
+    <string name="haptic_intensity">Haptic intensity</string>
+    <string name="notification_channel_name">Playback</string>
+</resources>
