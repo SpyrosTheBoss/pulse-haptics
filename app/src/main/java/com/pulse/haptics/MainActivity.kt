@@ -1,23 +1,27 @@
 package com.pulse.haptics
 
 import android.Manifest
-import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.pulse.haptics.ui.PulseNavHost
 import com.pulse.haptics.ui.onboarding.OnboardingScreen
 import com.pulse.haptics.ui.theme.PulseTheme
-
-private const val ONBOARDING_PREFS_NAME = "pulse_onboarding"
-private const val ONBOARDING_COMPLETED_KEY = "completed"
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -27,24 +31,44 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestRuntimePermissionsIfNeeded()
 
-        val onboardingPrefs = getSharedPreferences(ONBOARDING_PREFS_NAME, Context.MODE_PRIVATE)
-        val onboardingAlreadyCompleted = onboardingPrefs.getBoolean(ONBOARDING_COMPLETED_KEY, false)
+        val preferences = (application as PulseApplication).locator.preferences
 
         setContent {
-            var showOnboarding by remember { mutableStateOf(!onboardingAlreadyCompleted) }
+            // null while the very first DataStore read is in flight -- briefly show an
+            // empty themed surface rather than guessing and risking an onboarding flash
+            // on repeat launches.
+            var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
+
+            LaunchedEffect(Unit) {
+                val alreadyCompleted = preferences.onboardingCompleted.first()
+                onboardingCompleted = alreadyCompleted
+                // Repeat launch: onboarding's permission explanation isn't in the way this
+                // time, so ask immediately like before.
+                if (alreadyCompleted) {
+                    requestRuntimePermissionsIfNeeded()
+                }
+            }
 
             PulseTheme {
-                if (showOnboarding) {
-                    OnboardingScreen(
+                when (onboardingCompleted) {
+                    null -> Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {}
+
+                    false -> OnboardingScreen(
                         onGetStarted = {
-                            onboardingPrefs.edit().putBoolean(ONBOARDING_COMPLETED_KEY, true).apply()
-                            showOnboarding = false
+                            lifecycleScope.launch { preferences.setOnboardingCompleted(true) }
+                            // First run: onboarding's final page explains why Pulse wants
+                            // these permissions, so only now -- as the user hands off -- do
+                            // we actually trigger the system dialog.
+                            requestRuntimePermissionsIfNeeded()
+                            onboardingCompleted = true
                         },
                     )
-                } else {
-                    PulseNavHost()
+
+                    true -> PulseNavHost()
                 }
             }
         }
