@@ -1,7 +1,6 @@
 package com.pulse.haptics.ui.search
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pulse.haptics.PulseApplication
@@ -10,17 +9,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /**
- * Search over the current music library. [MusicLibraryRepository] does not
- * keep a live song list of its own (it just performs one-shot SAF scans), so
- * -- mirroring how [com.pulse.haptics.ui.library.LibraryViewModel] turns the
- * persisted folder URI into a song list -- this ViewModel re-scans the saved
- * folder itself and filters the result locally.
+ * Search over the current music library. The song list itself is scanned and
+ * owned by [com.pulse.haptics.ui.library.LibraryViewModel], which publishes
+ * results into [com.pulse.haptics.di.ServiceLocator.librarySongs] after each
+ * SAF scan. This ViewModel just collects that shared flow and filters it
+ * locally, rather than re-walking the folder tree (and re-running
+ * MediaMetadataRetriever per file) itself.
  */
 class SearchViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -29,10 +27,8 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    private val _songs = MutableStateFlow<List<Song>>(emptyList())
-
     val results: StateFlow<List<Song>> =
-        combine(_query, _songs) { query, songs ->
+        combine(_query, locator.librarySongs) { query, songs ->
             if (query.isBlank()) {
                 emptyList()
             } else {
@@ -42,16 +38,6 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    init {
-        viewModelScope.launch {
-            locator.preferences.folderUri.collectLatest { uriString ->
-                if (uriString != null) {
-                    _songs.value = locator.musicLibraryRepository.scan(Uri.parse(uriString))
-                }
-            }
-        }
-    }
 
     fun setQuery(q: String) {
         _query.value = q
