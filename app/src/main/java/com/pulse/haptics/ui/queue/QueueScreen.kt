@@ -1,8 +1,10 @@
 package com.pulse.haptics.ui.queue
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,7 +44,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pulse.haptics.ui.theme.DurationStandardMs
 import com.pulse.haptics.ui.theme.gradientArtBrush
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.zIndex
 import com.pulse.haptics.data.model.Song
 import kotlin.math.roundToInt
@@ -81,16 +86,7 @@ fun QueueScreen(viewModel: QueueViewModel, onBack: () -> Unit) {
         },
     ) { padding ->
         if (items.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Nothing queued",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            EmptyQueueState(modifier = Modifier.padding(padding))
             return@Scaffold
         }
 
@@ -115,7 +111,18 @@ fun QueueScreen(viewModel: QueueViewModel, onBack: () -> Unit) {
                         dragOffsetY = 0f
                     },
                     onDrag = { deltaY ->
-                        dragOffsetY += deltaY
+                        // Clamp the running offset to the pixel span between the dragged row's
+                        // current index and the top/bottom of the list. Without this, dragging
+                        // past an edge (or a single-item queue, where there's nowhere to move
+                        // to) lets dragOffsetY grow without bound since the reorder branch below
+                        // never fires to reset it -- the row would keep sliding under the
+                        // finger far past the list bounds instead of stopping at the edge.
+                        val maxOffsetAbove = -draggingIndex * rowHeightPx
+                        val maxOffsetBelow = (items.lastIndex - draggingIndex) * rowHeightPx
+                        dragOffsetY = (dragOffsetY + deltaY).coerceIn(maxOffsetAbove, maxOffsetBelow)
+                        // roundToInt (rather than a fixed +/-1 step) means a single fast-drag
+                        // callback that spans several row heights jumps the item straight to its
+                        // new index in one go instead of lagging behind the finger.
                         val moveBy = (dragOffsetY / rowHeightPx).roundToInt()
                         if (moveBy != 0 && draggingIndex != -1) {
                             val targetIndex = (draggingIndex + moveBy).coerceIn(0, items.lastIndex)
@@ -148,12 +155,15 @@ private fun QueueRow(
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    val backgroundColor by animateColorAsState(
+        targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        animationSpec = tween(DurationStandardMs),
+        label = "queueRowBackground",
+    )
     Row(
         modifier = modifier
             .height(QueueRowHeight)
-            .background(
-                if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            )
+            .background(backgroundColor)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -215,5 +225,35 @@ private fun QueueRow(
                     )
                 },
         )
+    }
+}
+
+@Composable
+private fun EmptyQueueState(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.QueueMusic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(48.dp).padding(bottom = 8.dp),
+            )
+            Text(
+                text = "Nothing queued",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Play a song to start building your queue",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
