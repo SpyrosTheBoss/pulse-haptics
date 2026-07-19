@@ -12,20 +12,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -99,6 +103,7 @@ fun LibraryScreen(
             if (ui.songs.isEmpty()) {
                 EmptyState(
                     isScanning = ui.isScanning,
+                    hasFolder = ui.hasFolder,
                     onPickFolder = { folderPicker.launch(null) },
                 )
             } else {
@@ -114,11 +119,10 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    items(displayedSongs, key = { it.id }) { song ->
+                    itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
                         SongCard(
                             song = song,
                             onClick = {
-                                val index = displayedSongs.indexOf(song)
                                 playerViewModel.playQueue(displayedSongs, index)
                                 onOpenPlayer()
                             },
@@ -159,21 +163,53 @@ private fun SortChipRow(
 }
 
 @Composable
-private fun EmptyState(isScanning: Boolean, onPickFolder: () -> Unit) {
+private fun EmptyState(isScanning: Boolean, hasFolder: Boolean, onPickFolder: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (isScanning) {
-                CircularProgressIndicator()
-                Text(stringResource(R.string.haptics_analyzing))
-            } else {
-                Icon(Icons.Filled.MusicNote, contentDescription = null, modifier = Modifier.padding(bottom = 8.dp))
-                Text(
-                    text = stringResource(R.string.no_songs),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Button(onClick = onPickFolder) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
-                    Text(text = "  " + stringResource(R.string.pick_folder))
+            when {
+                // A folder is picked and we're actively walking it for tracks. Distinct from the
+                // haptic pre-warm step, so it gets its own copy rather than reusing that string.
+                isScanning -> {
+                    CircularProgressIndicator()
+                    Text(
+                        text = "Scanning your music folder…",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                // A folder was picked and scanned, but it contained no playable audio files.
+                hasFolder -> {
+                    Icon(
+                        Icons.Filled.MusicOff,
+                        contentDescription = null,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    Text(
+                        text = "No music found in this folder.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Try choosing a different folder.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onPickFolder) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Choose another folder")
+                    }
+                }
+                // No folder has ever been picked yet.
+                else -> {
+                    Icon(Icons.Filled.MusicNote, contentDescription = null, modifier = Modifier.padding(bottom = 8.dp))
+                    Text(
+                        text = stringResource(R.string.no_songs),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Button(onClick = onPickFolder) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = stringResource(R.string.pick_folder))
+                    }
                 }
             }
         }
@@ -219,13 +255,13 @@ private fun SongCard(song: Song, onClick: () -> Unit) {
             }
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = song.title,
+                    text = song.title.ifBlank { "Untitled" },
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = song.artist,
+                    text = song.artist.ifBlank { "Unknown artist" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
