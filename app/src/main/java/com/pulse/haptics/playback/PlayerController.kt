@@ -3,6 +3,7 @@ package com.pulse.haptics.playback
 import android.content.ComponentName
 import android.content.Context
 import android.os.SystemClock
+import androidx.annotation.MainThread
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -65,6 +66,11 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    /**
+     * Must be called from the thread that created it (the app's main thread) -- see the
+     * thread-confinement comment above; [MediaController] enforces this itself.
+     */
+    @MainThread
     suspend fun connect() {
         if (controller != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -86,6 +92,8 @@ class PlayerController(private val context: Context) {
         controller = mediaController
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun disconnect() {
         controller?.removeListener(listener)
         controller?.release()
@@ -103,6 +111,8 @@ class PlayerController(private val context: Context) {
     /** Safe to call from any thread -- see the cached-state comment above. */
     fun isPlayingNow(): Boolean = cachedIsPlaying
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun playQueue(songs: List<Song>, startIndex: Int) {
         val c = controller ?: return
         queue = songs
@@ -118,21 +128,29 @@ class PlayerController(private val context: Context) {
         )
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun togglePlayPause() {
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs)
         cachePosition(positionMs)
         _state.value = _state.value.copy(positionMs = positionMs)
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun skipNext() {
         controller?.seekToNextMediaItem()
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun skipPrevious() {
         controller?.seekToPreviousMediaItem()
     }
@@ -141,10 +159,22 @@ class PlayerController(private val context: Context) {
      * Reorders the queue to [newOrder] (must be a permutation of the current queue). Updates both
      * the local queue state and the underlying [MediaController] so playback order stays in sync.
      * Additive helper for the Queue screen's drag-to-reorder; does not otherwise affect playback.
+     *
+     * Must be called from the thread that created it (the app's main thread).
+     *
+     * If [newOrder] is not a permutation of the current queue -- e.g. because the queue changed
+     * underneath an in-flight drag gesture (a new [playQueue] landed, or another reorder was
+     * applied, while the Queue screen's drag was still being resolved) -- this is a no-op rather
+     * than applying a stale/partial reorder, since doing so could desync the local queue state
+     * from the underlying [MediaController] items or ask [MediaController] to move an item to an
+     * index it can't satisfy.
      */
+    @MainThread
     fun reorderQueue(newOrder: List<Song>) {
-        val c = controller
         val oldOrder = queue
+        if (oldOrder.size <= 1) return
+        if (newOrder.map { it.id }.sorted() != oldOrder.map { it.id }.sorted()) return
+        val c = controller
         queue = newOrder
         _queueState.value = newOrder
         if (c == null) return
@@ -160,6 +190,8 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    /** Must be called from the thread that created it (the app's main thread). */
+    @MainThread
     fun refreshPosition() {
         val c = controller ?: return
         cachePosition(c.currentPosition)
