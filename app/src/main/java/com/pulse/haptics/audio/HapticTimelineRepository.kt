@@ -8,12 +8,15 @@ import com.pulse.haptics.data.model.HapticBand
 import com.pulse.haptics.data.model.HapticEvent
 import com.pulse.haptics.data.model.HapticTimeline
 import com.pulse.haptics.data.model.Song
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -58,23 +61,45 @@ class HapticTimelineRepository(
         }
     }.flowOn(Dispatchers.Default)
 
+    /**
+     * Decodes, analyzes, and caches the precise timeline for [song].
+     *
+     * Callers can race here: [HapticAnalysisWorker] pre-warms the cache in the background
+     * while [timelineFlow] also calls this for the foreground/actively-playing song, and
+     * WorkManager's cancellation of the background job is cooperative (not instant), so both
+     * can end up mid-decode for the same song at once. [analysisLocks] serializes concurrent
+     * callers per songId so only one decode+analysis pass runs at a time; a caller that had
+     * to wait re-checks the cache before decoding, since the winner has likely already cached
+     * a fresh result by the time the lock is released.
+     */
     suspend fun analyzeAndCache(song: Song): HapticTimeline? {
-        val decoded = withContext(Dispatchers.IO) {
-            AudioDecoder.decode(context, Uri.parse(song.uri))
-        } ?: return null
-        if (decoded.mono.isEmpty()) return null
-        val timeline = BeatAnalyzer.analyze(decoded.sampleRate, decoded.mono).copy(songId = song.id)
-        dao.upsert(
-            HapticTimelineEntity(
-                songId = song.id,
-                bpm = timeline.bpm,
-                eventsJson = json.encodeToString(timeline.events),
-                generatedAtMs = System.currentTimeMillis(),
-                sourceLastModified = song.lastModified,
-                analysisVersion = BeatAnalyzer.ANALYSIS_VERSION,
-            ),
-        )
-        return timeline
+        val lock = analysisLocks.computeIfAbsent(song.id) { Mutex() }
+        return lock.withLock {
+            val cached = dao.get(song.id)
+            if (cached != null &&
+                cached.sourceLastModified == song.lastModified &&
+                cached.analysisVersion == BeatAnalyzer.ANALYSIS_VERSION
+            ) {
+                return@withLock fromEntity(song.id, cached)
+            }
+
+            val decoded = withContext(Dispatchers.IO) {
+                AudioDecoder.decode(context, Uri.parse(song.uri))
+            } ?: return@withLock null
+            if (decoded.mono.isEmpty()) return@withLock null
+            val timeline = BeatAnalyzer.analyze(decoded.sampleRate, decoded.mono).copy(songId = song.id)
+            dao.upsert(
+                HapticTimelineEntity(
+                    songId = song.id,
+                    bpm = timeline.bpm,
+                    eventsJson = json.encodeToString(timeline.events),
+                    generatedAtMs = System.currentTimeMillis(),
+                    sourceLastModified = song.lastModified,
+                    analysisVersion = BeatAnalyzer.ANALYSIS_VERSION,
+                ),
+            )
+            timeline
+        }
     }
 
     private suspend fun quickFallback(song: Song): HapticTimeline {
@@ -124,4 +149,14 @@ class HapticTimelineRepository(
                 entity.eventsJson,
             ),
         )
+
+    companion object {
+        // Keyed by songId and shared across every HapticTimelineRepository instance in the
+        // process -- HapticAnalysisWorker constructs a fresh instance per doWork() call, while
+        // PlayerViewModel goes through ServiceLocator's singleton instance, so a per-instance
+        // guard would never actually observe both sides of the race. Left unevicted: entries
+        // are one small Mutex per song ever analyzed this process lifetime, bounded by library
+        // size, which is negligible for an on-device music library.
+        private val analysisLocks = ConcurrentHashMap<String, Mutex>()
+    }
 }
