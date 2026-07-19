@@ -56,7 +56,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SettingsSection(title = "Haptics") {
                 HapticIntensitySlider(
                     value = intensity,
-                    onValueChange = viewModel::setIntensity,
+                    onValueChange = viewModel::previewIntensity,
+                    onValueChangeFinished = viewModel::setIntensity,
                     label = "Haptic intensity",
                 )
                 VibrationTimingSlider(
@@ -67,7 +68,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 
             SettingsSection(title = "Device info") {
                 Text(
-                    text = "Haptic tier: ${profile.tier.describe()}",
+                    text = "Haptic tier: " +
+                        if (profile.hasVibrator) profile.tier.describe() else "No vibrator hardware",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(

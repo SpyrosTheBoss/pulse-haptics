@@ -32,7 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,16 +75,29 @@ fun MiniPlayer(
         } else {
             0f
         }
-        val animatedProgress by animateFloatAsState(
-            targetValue = progress,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-            label = "miniPlayerProgress",
-        )
+        // Keyed on the song id so a track change resets the underlying animatable to the new
+        // progress instantly instead of springing backwards from the previous song's end-of-track
+        // position -- otherwise every skip (or natural track transition) drew a visible "rewind"
+        // sweep across the progress bar before settling on the new song's actual position.
+        val animatedProgress by key(song?.id) {
+            animateFloatAsState(
+                targetValue = progress,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+                label = "miniPlayerProgress",
+            )
+        }
         val playScale by animateDpAsState(
             targetValue = if (state.isPlaying) 52.dp else 48.dp,
             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
             label = "miniPlayerPlayButtonSize",
         )
+
+        // Read through rememberUpdatedState (rather than keying pointerInput on the lambdas
+        // directly) so the gesture detector always calls the latest callback without needing to
+        // restart -- and drop -- a swipe that's already in progress if the parent recomposes
+        // (e.g. every position tick) with a new onSkipNext/onSkipPrevious instance mid-drag.
+        val currentOnSkipNext by rememberUpdatedState(onSkipNext)
+        val currentOnSkipPrevious by rememberUpdatedState(onSkipPrevious)
 
         Surface(
             tonalElevation = 3.dp,
@@ -92,16 +107,16 @@ fun MiniPlayer(
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .clickable(onClick = onClick)
-                .pointerInput(onSkipNext, onSkipPrevious) {
+                .pointerInput(Unit) {
                     var totalDrag = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { totalDrag = 0f },
                         onDragEnd = {
                             val threshold = 120f
                             if (totalDrag <= -threshold) {
-                                onSkipNext()
+                                currentOnSkipNext()
                             } else if (totalDrag >= threshold) {
-                                onSkipPrevious()
+                                currentOnSkipPrevious()
                             }
                         },
                         onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
