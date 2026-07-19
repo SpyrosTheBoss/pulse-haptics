@@ -3,6 +3,8 @@ package com.pulse.haptics.audio
 import com.pulse.haptics.data.model.HapticBand
 import com.pulse.haptics.data.model.HapticEvent
 import com.pulse.haptics.data.model.HapticTimeline
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -73,40 +75,68 @@ object BeatAnalyzer {
     private const val TREBLE_STRENGTH_MIN = 0.25f
     private const val TREBLE_STRENGTH_MAX = 0.5f
 
-    fun analyze(sampleRate: Int, mono: FloatArray): HapticTimeline {
+    // Parallelized bass/treble analysis: DSP compute isn't the dominant cost here (decode
+    // is), but the bass and treble chains only share the input `mono` array -- they don't
+    // read or write any shared mutable state -- so running them concurrently is a free,
+    // zero-risk win. The split is deliberately asymmetric rather than "kick off two asyncs,
+    // await both":
+    //  - Bass's whole pipeline (filter -> energies -> estimateBpmWithDrift -> detectOnsets)
+    //    depends only on `mono`, never on anything from treble, so it runs start-to-finish
+    //    inside one `async`.
+    //  - Treble's filter + energy computation (`treble` -> `trebleEnergies`) is likewise
+    //    independent of `mono` alone and doesn't need `bpm`, so it also runs inside its own
+    //    `async`, concurrently with the bass one.
+    //  - Treble's `detectOnsets` call is the one piece that isn't independent: its
+    //    refractory period (`trebleRefractoryMs`) is derived from bass's `bpm`. It therefore
+    //    can't start until the bass async has produced `bpm`, so it is intentionally left
+    //    *outside* of the treble async and run after both `await()`s complete instead of
+    //    being folded into either concurrent block -- putting it in its own `async` would
+    //    just add scheduling overhead for work that has nothing left to overlap with.
+    suspend fun analyze(sampleRate: Int, mono: FloatArray): HapticTimeline = coroutineScope {
         val windowSize = max(256, (sampleRate * WINDOW_MS / 1000f).toInt())
 
-        val bass = Biquad.lowPass(sampleRate, cutoffHz = 150f, q = 0.9f).process(mono)
-        val bassEnergies = windowEnergies(bass, windowSize)
+        val bassDeferred = async {
+            val bass = Biquad.lowPass(sampleRate, cutoffHz = 150f, q = 0.9f).process(mono)
+            val bassEnergies = windowEnergies(bass, windowSize)
 
-        // v4: rather than one static autocorrelation over the whole track, split into a
-        // couple of large overlapping chunks and re-estimate per chunk, then take the
-        // median. This tracks gradual tempo drift (a live-feel recording, a DJ-style
-        // outro ramp) far better than a single global estimate, without the complexity
-        // of a full beat-tracking state machine -- it's still just autocorrelation, run
-        // a few extra times over windows of the same signal.
-        val bpm = estimateBpmWithDrift(bassEnergies, windowSize, sampleRate)
-        // Roughly half a beat: sparse enough to read as "on the beat", not a buzz,
-        // while still allowing back-to-back eighth-note kicks on faster tracks.
-        val refractoryMs = ((60_000f / bpm) * 0.5f).toLong().coerceAtLeast(MIN_BASS_REFRACTORY_MS)
+            // v4: rather than one static autocorrelation over the whole track, split into a
+            // couple of large overlapping chunks and re-estimate per chunk, then take the
+            // median. This tracks gradual tempo drift (a live-feel recording, a DJ-style
+            // outro ramp) far better than a single global estimate, without the complexity
+            // of a full beat-tracking state machine -- it's still just autocorrelation, run
+            // a few extra times over windows of the same signal.
+            val bpm = estimateBpmWithDrift(bassEnergies, windowSize, sampleRate)
+            // Roughly half a beat: sparse enough to read as "on the beat", not a buzz,
+            // while still allowing back-to-back eighth-note kicks on faster tracks.
+            val refractoryMs = ((60_000f / bpm) * 0.5f).toLong().coerceAtLeast(MIN_BASS_REFRACTORY_MS)
 
-        val bassEvents = detectOnsets(
-            energies = bassEnergies,
-            windowSize = windowSize,
-            sampleRate = sampleRate,
-            band = HapticBand.BASS,
-            refractoryMs = refractoryMs,
-            sensitivityMin = 1.3f,
-            sensitivityMax = 3f,
-            strengthMin = 0.55f,
-            strengthMax = 1f,
-        )
+            val bassEvents = detectOnsets(
+                energies = bassEnergies,
+                windowSize = windowSize,
+                sampleRate = sampleRate,
+                band = HapticBand.BASS,
+                refractoryMs = refractoryMs,
+                sensitivityMin = 1.3f,
+                sensitivityMax = 3f,
+                strengthMin = 0.55f,
+                strengthMax = 1f,
+            )
+            bpm to bassEvents
+        }
 
         // v4: second, lighter channel on the snare/hi-hat transient band. Same
         // onset-detection machinery as bass, just band-swapped and independently tuned
-        // (see the TREBLE_* constants above for why the numbers differ from bass).
-        val treble = Biquad.bandPass(sampleRate, centerHz = TREBLE_CENTER_HZ, q = TREBLE_Q).process(mono)
-        val trebleEnergies = windowEnergies(treble, windowSize)
+        // (see the TREBLE_* constants above for why the numbers differ from bass). Only
+        // the filter + energy computation runs here -- see the function-level comment for
+        // why the onset-detection call itself waits outside this async.
+        val trebleEnergiesDeferred = async {
+            val treble = Biquad.bandPass(sampleRate, centerHz = TREBLE_CENTER_HZ, q = TREBLE_Q).process(mono)
+            windowEnergies(treble, windowSize)
+        }
+
+        val (bpm, bassEvents) = bassDeferred.await()
+        val trebleEnergies = trebleEnergiesDeferred.await()
+
         val trebleRefractoryMs = ((60_000f / bpm) * 0.25f).toLong().coerceAtLeast(MIN_TREBLE_REFRACTORY_MS)
         val trebleEvents = detectOnsets(
             energies = trebleEnergies,
@@ -126,7 +156,7 @@ object BeatAnalyzer {
         val events = (bassEvents + trebleEvents).toMutableList()
         markDownbeats(events)
 
-        return HapticTimeline(
+        HapticTimeline(
             songId = "",
             bpm = bpm,
             precise = true,
