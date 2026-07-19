@@ -8,20 +8,74 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-private val SeedPrimary = Color(0xFF7C5CFF)
-private val SeedSecondary = Color(0xFF00D3B4)
-
+/**
+ * Static fallback palettes (pre-API31 / dynamic-color-unavailable devices), built
+ * from the full expressive tonal scheme defined in Color.kt.
+ */
 private val DarkColors = darkColorScheme(
-    primary = SeedPrimary,
-    secondary = SeedSecondary,
+    primary = PulseDarkTones.primary,
+    onPrimary = PulseDarkTones.onPrimary,
+    primaryContainer = PulseDarkTones.primaryContainer,
+    onPrimaryContainer = PulseDarkTones.onPrimaryContainer,
+    secondary = PulseDarkTones.secondary,
+    onSecondary = PulseDarkTones.onSecondary,
+    secondaryContainer = PulseDarkTones.secondaryContainer,
+    onSecondaryContainer = PulseDarkTones.onSecondaryContainer,
+    tertiary = PulseDarkTones.tertiary,
+    onTertiary = PulseDarkTones.onTertiary,
+    tertiaryContainer = PulseDarkTones.tertiaryContainer,
+    onTertiaryContainer = PulseDarkTones.onTertiaryContainer,
+    error = PulseDarkTones.error,
+    onError = PulseDarkTones.onError,
+    errorContainer = PulseDarkTones.errorContainer,
+    onErrorContainer = PulseDarkTones.onErrorContainer,
+    background = PulseDarkTones.background,
+    onBackground = PulseDarkTones.onBackground,
+    surface = PulseDarkTones.surface,
+    onSurface = PulseDarkTones.onSurface,
+    surfaceVariant = PulseDarkTones.surfaceVariant,
+    onSurfaceVariant = PulseDarkTones.onSurfaceVariant,
+    outline = PulseDarkTones.outline,
+    outlineVariant = PulseDarkTones.outlineVariant,
+    surfaceContainerLowest = PulseDarkTones.surfaceContainerLowest,
+    surfaceContainerLow = PulseDarkTones.surfaceContainerLow,
+    surfaceContainer = PulseDarkTones.surfaceContainer,
+    surfaceContainerHigh = PulseDarkTones.surfaceContainerHigh,
+    surfaceContainerHighest = PulseDarkTones.surfaceContainerHighest,
 )
 
 private val LightColors = lightColorScheme(
-    primary = SeedPrimary,
-    secondary = SeedSecondary,
+    primary = PulseLightTones.primary,
+    onPrimary = PulseLightTones.onPrimary,
+    primaryContainer = PulseLightTones.primaryContainer,
+    onPrimaryContainer = PulseLightTones.onPrimaryContainer,
+    secondary = PulseLightTones.secondary,
+    onSecondary = PulseLightTones.onSecondary,
+    secondaryContainer = PulseLightTones.secondaryContainer,
+    onSecondaryContainer = PulseLightTones.onSecondaryContainer,
+    tertiary = PulseLightTones.tertiary,
+    onTertiary = PulseLightTones.onTertiary,
+    tertiaryContainer = PulseLightTones.tertiaryContainer,
+    onTertiaryContainer = PulseLightTones.onTertiaryContainer,
+    error = PulseLightTones.error,
+    onError = PulseLightTones.onError,
+    errorContainer = PulseLightTones.errorContainer,
+    onErrorContainer = PulseLightTones.onErrorContainer,
+    background = PulseLightTones.background,
+    onBackground = PulseLightTones.onBackground,
+    surface = PulseLightTones.surface,
+    onSurface = PulseLightTones.onSurface,
+    surfaceVariant = PulseLightTones.surfaceVariant,
+    onSurfaceVariant = PulseLightTones.onSurfaceVariant,
+    outline = PulseLightTones.outline,
+    outlineVariant = PulseLightTones.outlineVariant,
+    surfaceContainerLowest = PulseLightTones.surfaceContainerLowest,
+    surfaceContainerLow = PulseLightTones.surfaceContainerLow,
+    surfaceContainer = PulseLightTones.surfaceContainer,
+    surfaceContainerHigh = PulseLightTones.surfaceContainerHigh,
+    surfaceContainerHighest = PulseLightTones.surfaceContainerHighest,
 )
 
 /**
@@ -45,6 +99,7 @@ fun PulseTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = PulseTypography,
+        shapes = PulseShapes,
         content = content,
     )
 }

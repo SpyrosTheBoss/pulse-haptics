@@ -37,6 +37,11 @@ class PlayerController(private val context: Context) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    // Read-only view of the queue for screens (e.g. the Queue screen) that need to observe it;
+    // kept in sync wherever the private `queue` var above is assigned.
+    private val _queueState = MutableStateFlow<List<Song>>(emptyList())
+    val queueState: StateFlow<List<Song>> = _queueState.asStateFlow()
+
     // MediaController enforces that every call happens on the thread that created it (the app's
     // main thread), so the haptic engine's background polling loop can't touch it directly. These
     // volatiles are written only from the main thread and extrapolated so a background reader gets
@@ -101,6 +106,7 @@ class PlayerController(private val context: Context) {
     fun playQueue(songs: List<Song>, startIndex: Int) {
         val c = controller ?: return
         queue = songs
+        _queueState.value = songs
         val items = songs.map { toMediaItem(it) }
         c.setMediaItems(items, startIndex, 0L)
         c.prepare()
@@ -129,6 +135,29 @@ class PlayerController(private val context: Context) {
 
     fun skipPrevious() {
         controller?.seekToPreviousMediaItem()
+    }
+
+    /**
+     * Reorders the queue to [newOrder] (must be a permutation of the current queue). Updates both
+     * the local queue state and the underlying [MediaController] so playback order stays in sync.
+     * Additive helper for the Queue screen's drag-to-reorder; does not otherwise affect playback.
+     */
+    fun reorderQueue(newOrder: List<Song>) {
+        val c = controller
+        val oldOrder = queue
+        queue = newOrder
+        _queueState.value = newOrder
+        if (c == null) return
+        // Translate the new song order into a sequence of single-item moves against the
+        // MediaController's item list, matching by media id so we don't depend on index math
+        // in `oldOrder` staying valid across moves.
+        val currentIds = oldOrder.map { it.id }.toMutableList()
+        newOrder.forEachIndexed { targetIndex, song ->
+            val fromIndex = currentIds.indexOf(song.id)
+            if (fromIndex == -1 || fromIndex == targetIndex) return@forEachIndexed
+            c.moveMediaItem(fromIndex, targetIndex)
+            currentIds.add(targetIndex, currentIds.removeAt(fromIndex))
+        }
     }
 
     fun refreshPosition() {

@@ -17,11 +17,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+/** Client-side sort/filter applied to the library grid; no persistence required. */
+enum class LibrarySortMode {
+    ALL,
+    RECENTLY_ADDED,
+    A_Z,
+}
+
 data class LibraryUiState(
     val songs: List<Song> = emptyList(),
     val isScanning: Boolean = false,
     val hasFolder: Boolean = false,
-)
+    val sortMode: LibrarySortMode = LibrarySortMode.ALL,
+) {
+    /** [songs] arranged according to [sortMode]; computed here so the screen stays dumb. */
+    val displayedSongs: List<Song>
+        get() = when (sortMode) {
+            LibrarySortMode.ALL -> songs
+            LibrarySortMode.RECENTLY_ADDED -> songs.sortedByDescending { it.lastModified }
+            LibrarySortMode.A_Z -> songs.sortedBy { it.title.lowercase() }
+        }
+}
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -36,6 +52,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (uriString != null) rescan(Uri.parse(uriString))
             }
         }
+    }
+
+    fun onSortModeSelected(mode: LibrarySortMode) {
+        _ui.value = _ui.value.copy(sortMode = mode)
     }
 
     fun onFolderPicked(uri: Uri) {
