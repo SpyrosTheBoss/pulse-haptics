@@ -22,6 +22,17 @@ import kotlin.math.sin
  * refractory period is also tied to the detected tempo (roughly half a beat)
  * so at most one pulse lands per beat, not one per transient.
  *
+ * v4: the "no mid/treble" rule above was about the *naive* approach of
+ * reusing bass-band tuning on unfiltered mid/treble content, which is what
+ * actually caused the buzz. A second channel, tuned on its own terms, is
+ * different: it isolates just the 2-6kHz snare/hi-hat transient band (well
+ * above bass, well below the noise floor of cymbal wash) and runs onset
+ * detection with a much shorter refractory and higher sensitivity floor, so
+ * it only reports the handful of hits per bar that read as *articulation*
+ * (the "and" of a hi-hat pattern, a snare backbeat) rather than every
+ * transient in the mix. These are emitted as their own, lighter-weight
+ * TREBLE event stream layered under the bass pulses, not merged into them.
+ *
  * No FFT or external DSP library required -- everything here is a handful
  * of second-order IIR filters and a sliding-window energy comparison, cheap
  * enough to run as a one-shot background analysis pass.
@@ -29,11 +40,38 @@ import kotlin.math.sin
 object BeatAnalyzer {
 
     /** Bump whenever detection tuning changes, so cached timelines from an older version are re-analyzed. */
-    const val ANALYSIS_VERSION = 3
+    const val ANALYSIS_VERSION = 4
 
     private const val WINDOW_MS = 23f // ~1024 samples at 44.1kHz
     private const val HISTORY_WINDOWS = 43 // ~1s of history for the local-average baseline
     private const val MIN_BASS_REFRACTORY_MS = 180L
+
+    // v4: upper-band (snare/hi-hat) channel. Centered at 3.5kHz with a fairly
+    // wide Q so it captures the 2-6kHz transient energy of sticks/hats/snare
+    // crack without needing a second cascaded filter -- a single band-pass
+    // biquad here is plenty since we only care about *relative* energy jumps,
+    // not a clean spectral cut.
+    private const val TREBLE_CENTER_HZ = 3500f
+    private const val TREBLE_Q = 0.7f
+    // Hi-hats/snares repeat much faster than kicks (16th-note hats are common
+    // even in mid-tempo tracks), so the refractory has to be far shorter than
+    // bass's half-beat rule or it would silently drop most of the pattern.
+    // A quarter of a beat (capped with a low absolute floor) lets 16th notes
+    // through at typical tempos while still deduping a single transient's
+    // ringout across consecutive analysis windows.
+    private const val MIN_TREBLE_REFRACTORY_MS = 70L
+    // Cymbal wash and vocal sibilance sit in/near this band too, so the
+    // treble channel needs a stricter (higher) sensitivity floor than bass's
+    // 1.3 -- otherwise it fires on every bit of shimmer instead of just the
+    // articulated hits. It's still allowed to relax on very dynamic passages
+    // the same way bass does, just from a higher starting point.
+    private const val TREBLE_SENSITIVITY_MIN = 1.7f
+    private const val TREBLE_SENSITIVITY_MAX = 3.4f
+    // Treble hits are a secondary, textural layer -- they should always read
+    // as lighter than a bass pulse, so their whole range is capped below the
+    // bass strength floor (0.55) rather than sharing or overlapping it.
+    private const val TREBLE_STRENGTH_MIN = 0.25f
+    private const val TREBLE_STRENGTH_MAX = 0.5f
 
     fun analyze(sampleRate: Int, mono: FloatArray): HapticTimeline {
         val windowSize = max(256, (sampleRate * WINDOW_MS / 1000f).toInt())
@@ -41,12 +79,51 @@ object BeatAnalyzer {
         val bass = Biquad.lowPass(sampleRate, cutoffHz = 150f, q = 0.9f).process(mono)
         val bassEnergies = windowEnergies(bass, windowSize)
 
-        val bpm = estimateBpm(bassEnergies, windowSize, sampleRate)
+        // v4: rather than one static autocorrelation over the whole track, split into a
+        // couple of large overlapping chunks and re-estimate per chunk, then take the
+        // median. This tracks gradual tempo drift (a live-feel recording, a DJ-style
+        // outro ramp) far better than a single global estimate, without the complexity
+        // of a full beat-tracking state machine -- it's still just autocorrelation, run
+        // a few extra times over windows of the same signal.
+        val bpm = estimateBpmWithDrift(bassEnergies, windowSize, sampleRate)
         // Roughly half a beat: sparse enough to read as "on the beat", not a buzz,
         // while still allowing back-to-back eighth-note kicks on faster tracks.
         val refractoryMs = ((60_000f / bpm) * 0.5f).toLong().coerceAtLeast(MIN_BASS_REFRACTORY_MS)
 
-        val events = detectOnsets(bassEnergies, windowSize, sampleRate, HapticBand.BASS, refractoryMs).toMutableList()
+        val bassEvents = detectOnsets(
+            energies = bassEnergies,
+            windowSize = windowSize,
+            sampleRate = sampleRate,
+            band = HapticBand.BASS,
+            refractoryMs = refractoryMs,
+            sensitivityMin = 1.3f,
+            sensitivityMax = 3f,
+            strengthMin = 0.55f,
+            strengthMax = 1f,
+        )
+
+        // v4: second, lighter channel on the snare/hi-hat transient band. Same
+        // onset-detection machinery as bass, just band-swapped and independently tuned
+        // (see the TREBLE_* constants above for why the numbers differ from bass).
+        val treble = Biquad.bandPass(sampleRate, centerHz = TREBLE_CENTER_HZ, q = TREBLE_Q).process(mono)
+        val trebleEnergies = windowEnergies(treble, windowSize)
+        val trebleRefractoryMs = ((60_000f / bpm) * 0.25f).toLong().coerceAtLeast(MIN_TREBLE_REFRACTORY_MS)
+        val trebleEvents = detectOnsets(
+            energies = trebleEnergies,
+            windowSize = windowSize,
+            sampleRate = sampleRate,
+            band = HapticBand.TREBLE,
+            refractoryMs = trebleRefractoryMs,
+            sensitivityMin = TREBLE_SENSITIVITY_MIN,
+            sensitivityMax = TREBLE_SENSITIVITY_MAX,
+            strengthMin = TREBLE_STRENGTH_MIN,
+            strengthMax = TREBLE_STRENGTH_MAX,
+        )
+
+        // Bass onsets remain the primary pulses (downbeats are only ever derived from
+        // them, unchanged from v3); treble onsets are fused in as a lighter secondary
+        // layer, sorted together into a single timeline.
+        val events = (bassEvents + trebleEvents).toMutableList()
         markDownbeats(events)
 
         return HapticTimeline(
@@ -79,12 +156,21 @@ object BeatAnalyzer {
         return energies
     }
 
+    // v4: signature extended with per-channel sensitivity/strength bounds so the same
+    // Patin-style logic can drive both the bass channel (original tuning, unchanged
+    // behavior) and the new treble channel (its own tuning) without duplicating the
+    // whole function. The *shape* of the adaptive-sensitivity curve and the
+    // overshoot-based strength curve are shared; only the clamps differ per band.
     private fun detectOnsets(
         energies: FloatArray,
         windowSize: Int,
         sampleRate: Int,
         band: HapticBand,
         refractoryMs: Long,
+        sensitivityMin: Float,
+        sensitivityMax: Float,
+        strengthMin: Float,
+        strengthMax: Float,
     ): List<HapticEvent> {
         if (energies.isEmpty()) return emptyList()
         val events = mutableListOf<HapticEvent>()
@@ -98,10 +184,10 @@ object BeatAnalyzer {
                 val avg = history.average().toFloat()
                 val variance = history.fold(0f) { acc, v -> acc + (v - avg) * (v - avg) } / history.size
                 // Patin's sensitivity constant: higher variance (dynamic passages) -> higher threshold.
-                // Floor raised from the textbook 1.05 to 1.3 so only clearly-accented hits fire,
-                // not every minor energy ripple.
+                // Floor raised from the textbook 1.05 to 1.3 (bass) / higher still for treble (see
+                // TREBLE_SENSITIVITY_MIN) so only clearly-accented hits fire, not every minor energy ripple.
                 val sensitivity = (-0.0025714f * variance) + 1.5142857f
-                val threshold = avg * sensitivity.coerceIn(1.3f, 3f)
+                val threshold = avg * sensitivity.coerceIn(sensitivityMin, sensitivityMax)
 
                 if (e > threshold && avg > 1e-8f) {
                     val timeMs = (w.toLong() * windowSize * 1000L) / sampleRate
@@ -109,10 +195,11 @@ object BeatAnalyzer {
                         // Strength relative to how far this hit cleared its *local* threshold, not
                         // the loudest moment in the whole song -- a kick in a quiet bridge should feel
                         // just as strong as one in the loud chorus. Every accepted onset is a clearly
-                        // accented hit by definition, so it gets a firm floor (0.55) and scales up to
-                        // 1.0 as it exceeds the threshold by 2x or more.
+                        // accented hit by definition, so it gets a firm floor and scales up to the
+                        // band's max as it exceeds the threshold by 2x or more.
                         val overshoot = (e / threshold) - 1f
-                        val strength = (0.55f + 0.45f * min(1f, overshoot)).coerceIn(0.55f, 1f)
+                        val strength = (strengthMin + (strengthMax - strengthMin) * min(1f, overshoot))
+                            .coerceIn(strengthMin, strengthMax)
                         events.add(HapticEvent(timeMs = timeMs, band = band, strength = strength))
                         lastEventMs = timeMs
                     }
@@ -123,6 +210,44 @@ object BeatAnalyzer {
             if (history.size > HISTORY_WINDOWS) history.removeFirst()
         }
         return events
+    }
+
+    // v4: light tempo-drift handling. A single autocorrelation over the whole song
+    // assumes a perfectly constant tempo, which real recordings (especially live takes
+    // or DJ-style intros/outros) don't always have. Instead of a full beat-tracking
+    // state machine, split the energy series into a few large overlapping chunks
+    // (~30s each, 50% overlap), estimate BPM independently per chunk with the existing
+    // autocorrelation, and take the median across chunks. The median (not mean) avoids
+    // one bad/ambiguous chunk -- e.g. a sparse intro with weak bass -- from dragging the
+    // whole-track estimate off; it settles on whatever tempo the majority of the song
+    // actually agrees on. Falls back to the original single-pass estimate for short
+    // tracks where chunking wouldn't add signal.
+    private fun estimateBpmWithDrift(bassEnergies: FloatArray, windowSize: Int, sampleRate: Int): Float {
+        val windowsPerSecond = sampleRate.toFloat() / windowSize
+        val chunkWindows = (windowsPerSecond * 30f).toInt() // ~30s per chunk
+        val minChunkWindows = HISTORY_WINDOWS * 2
+
+        if (chunkWindows < minChunkWindows || bassEnergies.size < chunkWindows * 2) {
+            // Too short to usefully chunk -- one global estimate is all the signal there is.
+            return estimateBpm(bassEnergies, windowSize, sampleRate)
+        }
+
+        val stepWindows = max(1, chunkWindows / 2) // 50% overlap between chunks
+        val estimates = mutableListOf<Float>()
+        var start = 0
+        while (start + minChunkWindows <= bassEnergies.size) {
+            val end = min(bassEnergies.size, start + chunkWindows)
+            val chunk = bassEnergies.copyOfRange(start, end)
+            estimates.add(estimateBpm(chunk, windowSize, sampleRate))
+            if (end == bassEnergies.size) break
+            start += stepWindows
+        }
+
+        if (estimates.isEmpty()) return estimateBpm(bassEnergies, windowSize, sampleRate)
+        val sorted = estimates.sorted()
+        val mid = sorted.size / 2
+        val median = if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2f else sorted[mid]
+        return median.coerceIn(60f, 190f)
     }
 
     private fun estimateBpm(bassEnergies: FloatArray, windowSize: Int, sampleRate: Int): Float {
