@@ -5,6 +5,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -18,8 +21,16 @@ data class DecodedAudio(val sampleRate: Int, val mono: FloatArray)
  */
 object AudioDecoder {
 
-    /** Decodes at most [maxDurationMs] of audio (0 = whole file). */
-    fun decode(context: Context, uri: Uri, maxDurationMs: Long = 0L): DecodedAudio? {
+    /**
+     * Decodes at most [maxDurationMs] of audio (0 = whole file).
+     *
+     * Suspends (rather than blocking outright) so that a cancelled parent
+     * coroutine -- e.g. the user skipping to the next song mid-analysis --
+     * can interrupt the decode loop promptly instead of always running to
+     * completion. Callers already invoke this from a suspend context
+     * (`withContext(Dispatchers.IO) { ... }`), so the call syntax is unchanged.
+     */
+    suspend fun decode(context: Context, uri: Uri, maxDurationMs: Long = 0L): DecodedAudio? {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
@@ -47,6 +58,12 @@ object AudioDecoder {
                 var outputDone = false
 
                 while (!outputDone && output.size < maxSamples) {
+                    // Cooperative cancellation: each outer pass already costs up to ~20ms
+                    // (two 10ms dequeue timeouts), so checking here is cheap relative to the
+                    // loop body but still catches a cancelled parent (e.g. song-skip) quickly
+                    // instead of decoding the rest of a file nobody wants anymore.
+                    coroutineContext.ensureActive()
+
                     if (!inputDone) {
                         val inIndex = codec.dequeueInputBuffer(10_000)
                         if (inIndex >= 0) {
@@ -85,6 +102,8 @@ object AudioDecoder {
                 try { codec.stop() } catch (_: Exception) { /* not started, or already in error state */ }
                 codec.release()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return null
         } finally {

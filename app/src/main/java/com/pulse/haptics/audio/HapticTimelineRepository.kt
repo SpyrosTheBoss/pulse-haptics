@@ -14,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -58,7 +59,9 @@ class HapticTimelineRepository(
     }.flowOn(Dispatchers.Default)
 
     suspend fun analyzeAndCache(song: Song): HapticTimeline? {
-        val decoded = AudioDecoder.decode(context, Uri.parse(song.uri)) ?: return null
+        val decoded = withContext(Dispatchers.IO) {
+            AudioDecoder.decode(context, Uri.parse(song.uri))
+        } ?: return null
         if (decoded.mono.isEmpty()) return null
         val timeline = BeatAnalyzer.analyze(decoded.sampleRate, decoded.mono).copy(songId = song.id)
         dao.upsert(
@@ -74,8 +77,10 @@ class HapticTimelineRepository(
         return timeline
     }
 
-    private fun quickFallback(song: Song): HapticTimeline {
-        val decoded = AudioDecoder.decode(context, Uri.parse(song.uri), maxDurationMs = 20_000)
+    private suspend fun quickFallback(song: Song): HapticTimeline {
+        val decoded = withContext(Dispatchers.IO) {
+            AudioDecoder.decode(context, Uri.parse(song.uri), maxDurationMs = 8_000)
+        }
         val bpm = if (decoded != null && decoded.mono.isNotEmpty()) {
             BeatAnalyzer.quickBpm(decoded.sampleRate, decoded.mono)
         } else {
