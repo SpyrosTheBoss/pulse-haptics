@@ -1,6 +1,7 @@
 package com.pulse.haptics.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -22,6 +23,7 @@ class PulsePreferences(private val context: Context) {
         val FOLDER_URI = stringPreferencesKey("folder_uri")
         val HAPTIC_INTENSITY = floatPreferencesKey("haptic_intensity")
         val LATENCY_OFFSET_MS = intPreferencesKey("latency_offset_ms")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val folderUri: Flow<String?> = context.dataStore.data.map { it[Keys.FOLDER_URI] }
@@ -31,6 +33,9 @@ class PulsePreferences(private val context: Context) {
 
     val latencyOffsetMs: Flow<Int> =
         context.dataStore.data.map { it[Keys.LATENCY_OFFSET_MS] ?: -60 }
+
+    val onboardingCompleted: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
 
     suspend fun setFolderUri(uri: String) {
         context.dataStore.edit { it[Keys.FOLDER_URI] = uri }
@@ -42,5 +47,9 @@ class PulsePreferences(private val context: Context) {
 
     suspend fun setLatencyOffsetMs(value: Int) {
         context.dataStore.edit { it[Keys.LATENCY_OFFSET_MS] = value }
+    }
+
+    suspend fun setOnboardingCompleted(value: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = value }
     }
 }
