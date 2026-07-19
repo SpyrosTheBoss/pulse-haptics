@@ -37,6 +37,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Updates the in-memory value only, for live UI feedback while the intensity slider is being
+     * dragged. Does not touch persisted preferences -- see [setIntensity] for the commit-on-release
+     * write, which avoids hitting DataStore on every dragged pixel.
+     */
+    fun previewIntensity(value: Float) {
+        _intensity.value = value
+    }
+
     fun setIntensity(value: Float) {
         _intensity.value = value
         viewModelScope.launch { locator.preferences.setHapticIntensity(value) }
