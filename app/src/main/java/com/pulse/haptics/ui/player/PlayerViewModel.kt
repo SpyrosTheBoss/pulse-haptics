@@ -5,12 +5,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import com.pulse.haptics.PulseApplication
+import com.pulse.haptics.data.model.HapticEvent
 import com.pulse.haptics.data.model.Song
 import com.pulse.haptics.haptics.HapticPlaybackController
 import com.pulse.haptics.playback.PlaybackUiState
 import com.pulse.haptics.ui.library.LibraryViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -33,6 +35,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     val playbackState: StateFlow<PlaybackUiState> = player.state
+
+    /** Fires exactly when a vibration is dispatched, so beat visuals stay in phase with what's felt. */
+    val ticks: SharedFlow<HapticEvent> = hapticController.ticks
 
     private val _intensity = MutableStateFlow(0.8f)
     val intensity: StateFlow<Float> = _intensity.asStateFlow()

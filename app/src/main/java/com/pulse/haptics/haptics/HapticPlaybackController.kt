@@ -5,7 +5,10 @@ import com.pulse.haptics.data.model.HapticTimeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -48,6 +51,17 @@ class HapticPlaybackController(
 
     @Volatile var intensity: Float = 0.8f
     @Volatile var latencyOffsetMs: Int = -60
+
+    // Emitted the instant a vibration is actually dispatched to the actuator, so UI that
+    // visualizes the beat rides the same event the user feels rather than an independent
+    // animation loop that would drift out of phase with it. DROP_OLDEST because a UI that
+    // fell behind should show the *current* beat, not replay a stale one -- and because
+    // nothing here may ever block the timing-critical polling loop.
+    private val _ticks = MutableSharedFlow<HapticEvent>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val ticks: SharedFlow<HapticEvent> = _ticks
 
     fun setTimeline(timeline: HapticTimeline, currentPositionMs: Long) {
         synchronized(timelineLock) {
@@ -99,7 +113,10 @@ class HapticPlaybackController(
                     }
                     dueEvents?.forEach { event ->
                         val effect = composer.compose(event, intensity)
-                        if (effect != null) vibrate(effect)
+                        if (effect != null) {
+                            vibrate(effect)
+                            _ticks.tryEmit(event)
+                        }
                     }
                 }
                 delay(POLL_INTERVAL_MS)

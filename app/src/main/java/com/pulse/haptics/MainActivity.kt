@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.ui.PulseNavHost
 import com.pulse.haptics.ui.onboarding.OnboardingScreen
 import com.pulse.haptics.ui.theme.PulseTheme
@@ -50,7 +52,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            PulseTheme {
+            val themeMode by preferences.themeMode.collectAsStateWithLifecycle(ThemeMode.SYSTEM)
+
+            PulseTheme(themeMode = themeMode) {
                 when (onboardingCompleted) {
                     null -> Surface(
                         modifier = Modifier.fillMaxSize(),

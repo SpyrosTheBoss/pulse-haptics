@@ -5,22 +5,27 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 /**
- * Pulse corner-radius scale.
+ * Pulse "Analog Heat" corner-radius scale.
  *
- * Convention for other units (match this so the app reads as one system):
- *  - xs   ( 4dp) — chips, small badges, tight controls (e.g. haptic-strength dots)
- *  - sm   (12dp) — buttons, text fields, list-row backgrounds
- *  - md   (20dp) — cards, sheets, dialogs — the default "card" radius
- *  - lg   (28dp) — hero surfaces: now-playing art, large feature cards, bottom sheets
- *  - full (50%)  — pills, avatars, play/pause FAB, fully-rounded controls
+ * The signature is **pill-heavy**: anything interactive and standalone (buttons, chips,
+ * the nav island, sliders, the search field) is fully rounded. Rectangular radii are
+ * reserved for *content* — covers and cards — so shape alone tells you what you can press.
  *
- * Use [PulseShapes] wherever a Material3 component accepts a `Shapes` object,
- * and the named `Radius*` constants directly when hand-rolling a `clip(RoundedCornerShape(...))`.
+ *  - xs   ( 6dp) — inline chips inside mono readouts
+ *  - sm   (12dp) — cover thumbnails on 44–52dp rows
+ *  - md   (16dp) — grid cover art, list highlight cards
+ *  - lg   (20dp) — Settings control cards
+ *  - xl   (26dp) — large glass sheets
+ *  - full (50%)  — island, pills, chips, buttons, sliders, the onboarding orb
+ *
+ * Use [PulseShapes] wherever a Material3 component accepts a `Shapes` object, and the
+ * named `Radius*` constants when hand-rolling a `clip(RoundedCornerShape(...))`.
  */
-val RadiusXs = 4.dp
+val RadiusXs = 6.dp
 val RadiusSm = 12.dp
-val RadiusMd = 20.dp
-val RadiusLg = 28.dp
+val RadiusMd = 16.dp
+val RadiusLg = 20.dp
+val RadiusXl = 26.dp
 val RadiusFullPercent = 50 // use RoundedCornerShape(percent = RadiusFullPercent) for pill shapes
 
 val PulseShapes = Shapes(
@@ -28,5 +33,5 @@ val PulseShapes = Shapes(
     small = RoundedCornerShape(RadiusSm),
     medium = RoundedCornerShape(RadiusMd),
     large = RoundedCornerShape(RadiusLg),
-    extraLarge = RoundedCornerShape(RadiusLg + 8.dp),
+    extraLarge = RoundedCornerShape(RadiusXl),
 )

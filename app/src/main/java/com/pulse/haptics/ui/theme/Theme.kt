@@ -1,19 +1,12 @@
 package com.pulse.haptics.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import com.pulse.haptics.data.prefs.ThemeMode
 
-/**
- * Static fallback palettes (pre-API31 / dynamic-color-unavailable devices), built
- * from the full expressive tonal scheme defined in Color.kt.
- */
 private val DarkColors = darkColorScheme(
     primary = PulseDarkTones.primary,
     onPrimary = PulseDarkTones.onPrimary,
@@ -39,6 +32,9 @@ private val DarkColors = darkColorScheme(
     onSurfaceVariant = PulseDarkTones.onSurfaceVariant,
     outline = PulseDarkTones.outline,
     outlineVariant = PulseDarkTones.outlineVariant,
+    inverseSurface = PulseDarkTones.inverseSurface,
+    inverseOnSurface = PulseDarkTones.inverseOnSurface,
+    inversePrimary = PulseDarkTones.inversePrimary,
     surfaceContainerLowest = PulseDarkTones.surfaceContainerLowest,
     surfaceContainerLow = PulseDarkTones.surfaceContainerLow,
     surfaceContainer = PulseDarkTones.surfaceContainer,
@@ -71,6 +67,9 @@ private val LightColors = lightColorScheme(
     onSurfaceVariant = PulseLightTones.onSurfaceVariant,
     outline = PulseLightTones.outline,
     outlineVariant = PulseLightTones.outlineVariant,
+    inverseSurface = PulseLightTones.inverseSurface,
+    inverseOnSurface = PulseLightTones.inverseOnSurface,
+    inversePrimary = PulseLightTones.inversePrimary,
     surfaceContainerLowest = PulseLightTones.surfaceContainerLowest,
     surfaceContainerLow = PulseLightTones.surfaceContainerLow,
     surfaceContainer = PulseLightTones.surfaceContainer,
@@ -79,25 +78,23 @@ private val LightColors = lightColorScheme(
 )
 
 /**
- * Material You: dynamic color on Android 12+ (leverages the wallpaper-derived
- * palette both Pixel and One UI expose), falling back to a fixed brand seed
- * on older devices.
+ * Analog Heat is a designed identity, not a neutral container, so this deliberately does
+ * **not** use Material You dynamic color: wallpaper-derived tones on Android 12+ would
+ * replace the ember palette wholesale and the app would stop looking like itself.
  */
 @Composable
 fun PulseTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !darkTheme -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColors
-        else -> LightColors
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
     }
 
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (darkTheme) DarkColors else LightColors,
         typography = PulseTypography,
         shapes = PulseShapes,
         content = content,

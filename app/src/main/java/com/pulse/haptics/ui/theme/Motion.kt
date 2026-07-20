@@ -61,3 +61,30 @@ val SnappySpring: AnimationSpec<Float> = spring(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessHigh,
 )
+
+// ---- Analog Heat named specs ------------------------------------------------
+//
+// One motion system, tuned per interaction. Stiffness values are literal rather than
+// Spring.Stiffness* constants because the design spec calls out specific numbers, and
+// the difference between (500, 0.8) and (400, 0.85) is genuinely visible at this scale.
+
+/** Island tab change: icon scale 1 -> 1.15 -> 1. Crisp, barely-there overshoot. */
+val TabBounceSpring: AnimationSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 500f)
+
+/** Island -> full Player expand. Deliberately loose and fluid — it's the app's big move. */
+val IslandExpandSpring: AnimationSpec<Float> = spring(dampingRatio = 0.75f, stiffness = 260f)
+
+/** Player swipe-down release: settle back or continue to dismiss. */
+val DismissSettleSpring: AnimationSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 300f)
+
+/** Haptic status pill width as its text changes length between states. */
+val PillWidthSpring: AnimationSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 400f)
+
+/** Queue rows displacing around a dragged row. */
+val ReorderSpring: AnimationSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 400f)
+
+/** List/grid item entrance (paired with a 25ms-per-item stagger). */
+val ListEntranceSpring: AnimationSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 300f)
+
+/** Per-item stagger delay for list/grid entrance animations. */
+const val ListStaggerMs = 25
