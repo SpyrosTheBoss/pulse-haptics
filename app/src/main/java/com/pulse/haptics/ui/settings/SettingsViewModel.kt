@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pulse.haptics.PulseApplication
+import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,12 +29,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _latencyOffsetMs = MutableStateFlow(-60)
     val latencyOffsetMs: StateFlow<Int> = _latencyOffsetMs.asStateFlow()
 
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
     init {
         viewModelScope.launch {
             locator.preferences.hapticIntensity.collectLatest { _intensity.value = it }
         }
         viewModelScope.launch {
             locator.preferences.latencyOffsetMs.collectLatest { _latencyOffsetMs.value = it }
+        }
+        viewModelScope.launch {
+            locator.preferences.themeMode.collectLatest { _themeMode.value = it }
         }
     }
 
@@ -54,5 +61,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setLatencyOffsetMs(value: Int) {
         _latencyOffsetMs.value = value
         viewModelScope.launch { locator.preferences.setLatencyOffsetMs(value) }
+    }
+
+    /**
+     * Persisted immediately (unlike the sliders): picking a theme is a single discrete tap, so
+     * there's no drag stream to debounce. [com.pulse.haptics.MainActivity] collects the same
+     * preference flow, so the whole app re-themes as soon as the write lands.
+     */
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        viewModelScope.launch { locator.preferences.setThemeMode(mode) }
     }
 }
