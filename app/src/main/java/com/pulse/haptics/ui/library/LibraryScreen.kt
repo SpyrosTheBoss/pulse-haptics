@@ -57,7 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulse.haptics.R
 import com.pulse.haptics.data.model.Song
-import com.pulse.haptics.ui.components.MiniPlayer
+import com.pulse.haptics.ui.components.IslandContentBottomPadding
 import com.pulse.haptics.ui.player.PlayerViewModel
 import com.pulse.haptics.ui.theme.gradientArtBrush
 
@@ -70,7 +70,6 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
-    val playback by playerViewModel.playbackState.collectAsState()
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -89,15 +88,6 @@ fun LibraryScreen(
                 },
             )
         },
-        bottomBar = {
-            if (playback.currentSong != null) {
-                MiniPlayer(
-                    state = playback,
-                    onTogglePlayPause = playerViewModel::togglePlayPause,
-                    onClick = onOpenPlayer,
-                )
-            }
-        },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (ui.songs.isEmpty()) {
@@ -115,7 +105,14 @@ fun LibraryScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    // Content scrolls under the floating island, so the last row needs
+                    // clearance beyond the normal grid inset.
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 16.dp,
+                        bottom = IslandContentBottomPadding,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
