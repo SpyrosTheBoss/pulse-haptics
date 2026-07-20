@@ -1,92 +1,642 @@
 package com.pulse.haptics.ui.settings
 
+import android.os.VibrationEffect
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.pulse.haptics.data.prefs.ThemeMode
+import com.pulse.haptics.haptics.DeviceHapticProfile
 import com.pulse.haptics.haptics.HapticTier
-import com.pulse.haptics.ui.components.HapticIntensitySlider
+import com.pulse.haptics.ui.components.IslandContentBottomPadding
+import com.pulse.haptics.ui.theme.DurationStandardMs
+import com.pulse.haptics.ui.theme.RadiusFullPercent
+import com.pulse.haptics.ui.theme.RadiusLg
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ---- Layout constants (spec 8.7) --------------------------------------------
+
+private val ScreenHorizontalPadding = 24.dp
+private val ScreenTitleTopOffset = 26.dp
+private val CardPadding = 18.dp
+private val CardSpacing = 14.dp
+
+private val FaderTrackHeight = 44.dp
+private val FaderThumbWidth = 14.dp
+private val FaderThumbHeight = 54.dp
+private val FaderTickWidth = 2.dp
+private val FaderTickPitch = 6.dp
+
+private val TrimTrackHeight = 3.dp
+private val TrimThumbSize = 20.dp
+
+/** The real, persisted range of the vibration-timing trim (negative = fire the pulse earlier). */
+private const val TrimMinMs = -200
+private const val TrimMaxMs = 100
+
+/** Snap window around zero, so "no trim" is reachable without pixel-hunting. */
+private const val TrimDetentMs = 4
+
+private val SegmentPillHeight = 48.dp
+
+/**
+ * "Controls" — the haptics instrument panel.
+ *
+ * No top app bar by design: the floating [com.pulse.haptics.ui.components.Island] owns navigation,
+ * so [onBack] is kept only for callers that still want a programmatic way out of this screen.
+ */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit,
+) {
     val intensity by viewModel.intensity.collectAsState()
     val latencyOffsetMs by viewModel.latencyOffsetMs.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
     val profile = viewModel.deviceHapticProfile
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            SettingsSection(title = "Haptics") {
-                HapticIntensitySlider(
-                    value = intensity,
-                    onValueChange = viewModel::previewIntensity,
-                    onValueChangeFinished = viewModel::setIntensity,
-                    label = "Haptic intensity",
-                )
-                VibrationTimingSlider(
-                    valueMs = latencyOffsetMs,
-                    onValueChangeFinished = viewModel::setLatencyOffsetMs,
-                )
-            }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = ScreenHorizontalPadding)
+            .padding(top = ScreenTitleTopOffset, bottom = IslandContentBottomPadding),
+        verticalArrangement = Arrangement.spacedBy(CardSpacing),
+    ) {
+        Text(
+            text = "Controls",
+            style = MaterialTheme.typography.headlineLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
 
-            SettingsSection(title = "Device info") {
-                Text(
-                    text = "Haptic tier: " +
-                        if (profile.hasVibrator) profile.tier.describe() else "No vibrator hardware",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = "Vibrator present: ${if (profile.hasVibrator) "Yes" else "No"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = "Amplitude control: ${if (profile.hasAmplitudeControl) "Yes" else "No"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+        HapticIntensityCard(
+            intensity = intensity,
+            profile = profile,
+            onPreview = viewModel::previewIntensity,
+            onCommit = viewModel::setIntensity,
+        )
 
-            SettingsSection(title = "About") {
-                Text(text = "Pulse", style = MaterialTheme.typography.bodyMedium)
-                Text(text = "Version 1.0", style = MaterialTheme.typography.bodyMedium)
+        BeatTimingTrimCard(
+            valueMs = latencyOffsetMs,
+            profile = profile,
+            onCommit = viewModel::setLatencyOffsetMs,
+        )
+
+        AppearanceCard(mode = themeMode, onModeChange = viewModel::setThemeMode)
+
+        DeviceInfoCard(profile = profile)
+    }
+}
+
+// ---- Card chrome -------------------------------------------------------------
+
+/**
+ * The one card style on this screen: 20dp radius, `surfaceContainer` fill, 8%-alpha hairline.
+ * Cards sit directly on `background` — nothing nests inside another card.
+ */
+@Composable
+private fun ControlCard(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(RadiusLg)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), shape)
+            .padding(CardPadding),
+        content = content,
+    )
+}
+
+/** Card title on the left, live mono readout (ember) on the right. */
+@Composable
+private fun CardHeader(title: String, readout: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = readout,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun CardCaption(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+        modifier = Modifier.padding(top = 3.dp),
+    )
+}
+
+// ---- Haptic intensity --------------------------------------------------------
+
+@Composable
+private fun HapticIntensityCard(
+    intensity: Float,
+    profile: DeviceHapticProfile,
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+) {
+    ControlCard {
+        CardHeader(
+            title = "Haptic intensity",
+            readout = "${(intensity.coerceIn(0f, 1f) * 100).roundToInt()}%",
+        )
+        CardCaption("Pulses under your thumb while you drag")
+        Spacer(modifier = Modifier.height(16.dp))
+        TickFader(
+            value = intensity,
+            profile = profile,
+            onPreview = onPreview,
+            onCommit = onCommit,
+        )
+    }
+}
+
+/**
+ * The fader: a wall of 2dp ticks whose filled portion burns ember, with a cream thumb bar riding
+ * over it. Every tick the thumb crosses fires a real vibration at the value being set, so the
+ * control is felt as well as seen.
+ *
+ * Built locally rather than reusing `ui/components/HapticIntensitySlider` — that shared component
+ * is a stock Material `Slider` still used by the player screen, which this unit doesn't own.
+ */
+@Composable
+private fun TickFader(
+    value: Float,
+    profile: DeviceHapticProfile,
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val tickColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val fillColor = MaterialTheme.colorScheme.primary
+    val thumbColor = MaterialTheme.colorScheme.onBackground
+
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    var trackWidthPx by remember { mutableStateOf(0f) }
+    var lastTickIndex by remember { mutableStateOf(-1) }
+
+    val displayed = (dragValue ?: value).coerceIn(0f, 1f)
+    val thumbWidthPx = with(density) { FaderThumbWidth.toPx() }
+    val tickPitchPx = with(density) { FaderTickPitch.toPx() }
+
+    // Fraction is measured against the thumb's travel, so the thumb's *centre* tracks the finger
+    // and both ends stay reachable without the bar hanging off the track.
+    fun fractionForX(x: Float): Float {
+        val travel = trackWidthPx - thumbWidthPx
+        if (travel <= 0f) return 0f
+        return ((x - thumbWidthPx / 2f) / travel).coerceIn(0f, 1f)
+    }
+
+    fun onDragTo(x: Float) {
+        val fraction = fractionForX(x)
+        dragValue = fraction
+        onPreview(fraction)
+        if (tickPitchPx > 0f) {
+            val tickIndex = (fraction * trackWidthPx / tickPitchPx).toInt()
+            if (tickIndex != lastTickIndex) {
+                lastTickIndex = tickIndex
+                profile.previewPulse(fraction)
             }
         }
+    }
+
+    fun commit() {
+        dragValue?.let { onCommit(it) }
+        dragValue = null
+        lastTickIndex = -1
+    }
+
+    val percent = (displayed * 100).roundToInt()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(FaderThumbHeight)
+            .semantics { contentDescription = "Haptic intensity $percent percent" }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> onDragTo(offset.x) },
+                    onDragEnd = { commit() },
+                    onDragCancel = { commit() },
+                ) { change, _ ->
+                    change.consume()
+                    onDragTo(change.position.x)
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    onDragTo(offset.x)
+                    commit()
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(FaderTrackHeight)
+                .align(Alignment.Center)
+                .drawBehind {
+                    trackWidthPx = size.width
+                    val tickW = FaderTickWidth.toPx()
+                    val pitch = FaderTickPitch.toPx()
+                    if (pitch <= 0f) return@drawBehind
+                    val thumbCentre = thumbWidthPx / 2f + displayed * (size.width - thumbWidthPx)
+                    var x = 0f
+                    while (x + tickW <= size.width) {
+                        val centre = x + tickW / 2f
+                        drawLine(
+                            color = if (centre <= thumbCentre) fillColor else tickColor,
+                            start = Offset(centre, 0f),
+                            end = Offset(centre, size.height),
+                            strokeWidth = tickW,
+                            cap = StrokeCap.Round,
+                        )
+                        x += pitch
+                    }
+                },
+        )
+
+        val travelDp = with(density) { (trackWidthPx - thumbWidthPx).coerceAtLeast(0f).toDp() }
+        Box(
+            modifier = Modifier
+                .offset(x = travelDp * displayed)
+                .size(width = FaderThumbWidth, height = FaderThumbHeight)
+                .clip(RoundedCornerShape(5.dp))
+                .background(thumbColor),
+        )
+    }
+}
+
+// ---- Beat timing trim --------------------------------------------------------
+
+@Composable
+private fun BeatTimingTrimCard(
+    valueMs: Int,
+    profile: DeviceHapticProfile,
+    onCommit: (Int) -> Unit,
+) {
+    var dragMs by remember { mutableStateOf<Int?>(null) }
+    val displayedMs = (dragMs ?: valueMs).coerceIn(TrimMinMs, TrimMaxMs)
+
+    ControlCard {
+        CardHeader(title = "Beat timing trim", readout = formatMs(displayedMs))
+        CardCaption("Nudge if the buzz lands early or late")
+        Spacer(modifier = Modifier.height(18.dp))
+        CenteredZeroSlider(
+            valueMs = displayedMs,
+            profile = profile,
+            onDrag = { dragMs = it },
+            onCommit = {
+                dragMs?.let(onCommit)
+                dragMs = null
+            },
+        )
+    }
+}
+
+/** "−18 MS" / "+40 MS" / "0 MS", with a real Unicode minus to match the mono readout style. */
+private fun formatMs(ms: Int): String = when {
+    ms > 0 -> "+$ms MS"
+    ms < 0 -> "−${-ms} MS"
+    else -> "0 MS"
+}
+
+/**
+ * A slider whose fill grows *out of zero* rather than out of the left edge, because the value is a
+ * signed offset. Zero sits at 2/3 of the track (the real range is asymmetric: -200..+100), gets a
+ * notch mark, and snaps with a tick so "no trim" is easy to find again.
+ */
+@Composable
+private fun CenteredZeroSlider(
+    valueMs: Int,
+    profile: DeviceHapticProfile,
+    onDrag: (Int) -> Unit,
+    onCommit: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val fillColor = MaterialTheme.colorScheme.primary
+    val notchColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    val thumbColor = MaterialTheme.colorScheme.onBackground
+
+    val span = (TrimMaxMs - TrimMinMs).toFloat()
+    val zeroFraction = -TrimMinMs / span
+    val fraction = (valueMs - TrimMinMs) / span
+
+    var trackWidthPx by remember { mutableStateOf(0f) }
+    var lastDetented by remember { mutableStateOf(false) }
+    val thumbPx = with(density) { TrimThumbSize.toPx() }
+
+    fun msForX(x: Float): Int {
+        val travel = trackWidthPx - thumbPx
+        if (travel <= 0f) return valueMs
+        val f = ((x - thumbPx / 2f) / travel).coerceIn(0f, 1f)
+        val raw = TrimMinMs + f * span
+        return if (abs(raw) <= TrimDetentMs) 0 else raw.roundToInt()
+    }
+
+    fun onDragTo(x: Float) {
+        val ms = msForX(x)
+        if (ms == 0 && !lastDetented) {
+            lastDetented = true
+            profile.previewPulse(0.45f)
+        } else if (ms != 0) {
+            lastDetented = false
+        }
+        onDrag(ms)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(TrimThumbSize)
+                .semantics { contentDescription = "Beat timing trim ${valueMs} milliseconds" }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> onDragTo(offset.x) },
+                        onDragEnd = { lastDetented = false; onCommit() },
+                        onDragCancel = { lastDetented = false; onCommit() },
+                    ) { change, _ ->
+                        change.consume()
+                        onDragTo(change.position.x)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        onDragTo(offset.x)
+                        lastDetented = false
+                        onCommit()
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val widthDp: Dp = maxWidth
+            trackWidthPx = with(density) { widthDp.toPx() }
+            val travelDp = (widthDp - TrimThumbSize).coerceAtLeast(0.dp)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(TrimThumbSize)
+                    .drawBehind {
+                        val trackH = TrimTrackHeight.toPx()
+                        val midY = size.height / 2f
+                        val left = thumbPx / 2f
+                        val right = size.width - thumbPx / 2f
+                        drawLine(
+                            color = trackColor,
+                            start = Offset(left, midY),
+                            end = Offset(right, midY),
+                            strokeWidth = trackH,
+                            cap = StrokeCap.Round,
+                        )
+                        val zeroX = left + zeroFraction * (right - left)
+                        val thumbX = left + fraction * (right - left)
+                        drawLine(
+                            color = fillColor,
+                            start = Offset(zeroX, midY),
+                            end = Offset(thumbX, midY),
+                            strokeWidth = trackH,
+                            cap = StrokeCap.Round,
+                        )
+                        val notchH = 14.dp.toPx()
+                        drawLine(
+                            color = notchColor,
+                            start = Offset(zeroX, midY - notchH / 2f),
+                            end = Offset(zeroX, midY + notchH / 2f),
+                            strokeWidth = 1.5.dp.toPx(),
+                        )
+                    },
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset(x = travelDp * fraction)
+                    .size(TrimThumbSize)
+                    .clip(RoundedCornerShape(percent = RadiusFullPercent))
+                    .background(thumbColor),
+            )
+
+            Spacer(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = travelDp * zeroFraction)
+                    .size(0.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Labelled to the *actual* persisted range, not the mockup's illustrative ±50.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ScaleLabel("EARLY −200", Modifier.align(Alignment.CenterStart))
+            ScaleLabel(
+                text = "0",
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth(zeroFraction),
+                alignEnd = true,
+            )
+            ScaleLabel("LATE +100", Modifier.align(Alignment.CenterEnd))
+        }
+    }
+}
+
+@Composable
+private fun ScaleLabel(text: String, modifier: Modifier = Modifier, alignEnd: Boolean = false) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+        textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+        modifier = modifier,
+    )
+}
+
+// ---- Appearance --------------------------------------------------------------
+
+private val AppearanceOptions = listOf(
+    ThemeMode.DARK to "Dark",
+    ThemeMode.LIGHT to "Light",
+    ThemeMode.SYSTEM to "System",
+)
+
+@Composable
+private fun AppearanceCard(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
+    ControlCard {
+        Text(
+            text = "Appearance",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        ThemeModeSegments(mode = mode, onModeChange = onModeChange)
+    }
+}
+
+@Composable
+private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
+    val pillShape = RoundedCornerShape(percent = RadiusFullPercent)
+    val selectedIndex = AppearanceOptions.indexOfFirst { it.first == mode }.coerceAtLeast(0)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(SegmentPillHeight)
+            .clip(pillShape)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+    ) {
+        val segmentWidth = maxWidth / AppearanceOptions.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 400f),
+            label = "themeSegmentOffset",
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .height(SegmentPillHeight)
+                .clip(pillShape)
+                .background(MaterialTheme.colorScheme.onBackground),
+        )
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            AppearanceOptions.forEachIndexed { index, (option, label) ->
+                val selected = index == selectedIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.background
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    },
+                    animationSpec = tween(DurationStandardMs),
+                    label = "themeSegmentText",
+                )
+                Box(
+                    modifier = Modifier
+                        .width(segmentWidth)
+                        .height(SegmentPillHeight)
+                        .pointerInput(option) {
+                            detectTapGestures { if (!selected) onModeChange(option) }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = textColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---- Device info -------------------------------------------------------------
+
+@Composable
+private fun DeviceInfoCard(profile: DeviceHapticProfile) {
+    ControlCard {
+        Text(
+            text = "This device",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        CardCaption("What the actuator in your phone can actually do")
+        Spacer(modifier = Modifier.height(14.dp))
+        InfoRow(
+            "Haptic tier",
+            if (profile.hasVibrator) profile.tier.describe() else "No vibrator hardware",
+        )
+        InfoRow("Vibrator", if (profile.hasVibrator) "Yes" else "No")
+        InfoRow("Amplitude control", if (profile.hasAmplitudeControl) "Yes" else "No")
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -96,50 +646,22 @@ private fun HapticTier.describe(): String = when (this) {
     HapticTier.BASIC -> "Basic"
 }
 
-@Composable
-private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                content()
-            }
-        }
-    }
-}
+// ---- Live preview pulse ------------------------------------------------------
 
 /**
- * Local copy of the player screen's vibration-timing slider, styled for this screen. Kept as a
- * separate composable here (rather than importing from PlayerScreen.kt) since this unit doesn't
- * own that file.
+ * Fires one short pulse at [intensity] so the fader is felt while it's dragged. Uses the vibrator
+ * already probed by [DeviceHapticProfile] rather than a new engine hook — this is a transient UI
+ * preview, not part of the playback haptic timeline.
  */
-@Composable
-private fun VibrationTimingSlider(valueMs: Int, onValueChangeFinished: (Int) -> Unit) {
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val displayedMs = dragValue?.toInt() ?: valueMs
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "Vibration timing: ${if (displayedMs > 0) "+" else ""}${displayedMs}ms",
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Slider(
-            value = dragValue ?: valueMs.toFloat(),
-            valueRange = -200f..100f,
-            onValueChange = { dragValue = it },
-            onValueChangeFinished = {
-                val ms = dragValue
-                if (ms != null) {
-                    onValueChangeFinished(ms.toInt())
-                    dragValue = null
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+private fun DeviceHapticProfile.previewPulse(intensity: Float) {
+    if (!hasVibrator) return
+    val strength = intensity.coerceIn(0f, 1f)
+    if (strength <= 0.02f) return
+    val effect = if (hasAmplitudeControl) {
+        val amplitude = (strength * 255f).roundToInt().coerceIn(1, 255)
+        VibrationEffect.createOneShot(12L, amplitude)
+    } else {
+        VibrationEffect.createOneShot(12L, VibrationEffect.DEFAULT_AMPLITUDE)
     }
+    vibrator.vibrate(effect)
 }
