@@ -1,5 +1,7 @@
 package com.pulse.haptics.ui.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,39 +12,35 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,51 +50,50 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import com.pulse.haptics.ui.theme.gradientArtBrush
+import com.pulse.haptics.ui.theme.DismissSettleSpring
+import com.pulse.haptics.ui.theme.gradientArtHues
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val playback by viewModel.playbackState.collectAsState()
     val intensity by viewModel.intensity.collectAsState()
     val hapticStatus by viewModel.hapticStatus.collectAsState()
-    val latencyOffsetMs by viewModel.latencyOffsetMs.collectAsState()
 
-    // Swipe-down-to-dismiss: track vertical drag offset, commit onBack() past a threshold,
-    // otherwise spring back to zero. Additive to the existing back-button affordance.
-    //
-    // The content column below is scrollable (the haptic intensity/timing controls get clipped
-    // off the bottom otherwise), so the dismiss gesture can't be a plain ad-hoc pointerInput on
-    // the parent -- it would compete with the scroll for ownership of every vertical drag.
-    // Instead this rides Compose's nestedScroll machinery: the scrollable Column consumes drags
-    // normally, and only the *leftover* downward drag it couldn't consume (i.e. content is
-    // already pinned at the top) bubbles up into the dismiss offset -- the same pattern
-    // pull-to-refresh indicators use.
+    // Swipe-down-to-dismiss. The content column below is scrollable, so this can't be an
+    // ad-hoc pointerInput on the parent -- it would fight the scroll for every vertical
+    // drag. Instead it rides nestedScroll: the column consumes drags normally, and only the
+    // leftover downward drag it couldn't use (content already pinned at the top) becomes the
+    // dismiss offset, the same way a pull-to-refresh indicator works.
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = 240f
     val animatedOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
-        animationSpec = spring(dampingRatio = 0.7f),
+        animationSpec = DismissSettleSpring,
         label = "playerDismissOffset",
     )
     val latestOnBack = rememberUpdatedState(onBack)
     val dismissNestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // Already mid-dismiss-drag and the user reversed direction: absorb the upward
-                // motion here first so the offset collapses back to zero before the content
-                // itself starts scrolling.
+                // Mid-dismiss and the user reversed direction: absorb the upward motion here
+                // so the sheet collapses back before the content itself starts scrolling.
                 if (source != NestedScrollSource.Drag || dragOffsetY <= 0f || available.y >= 0f) {
                     return Offset.Zero
                 }
@@ -106,11 +103,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                // Downward drag left over after the scrollable content consumed what it could
-                // (i.e. it's already pinned at the top) becomes the dismiss signal.
-                if (source != NestedScrollSource.Drag || available.y <= 0f) {
-                    return Offset.Zero
-                }
+                if (source != NestedScrollSource.Drag || available.y <= 0f) return Offset.Zero
                 dragOffsetY += available.y
                 return Offset(0f, available.y)
             }
@@ -126,300 +119,590 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
         }
     }
 
-    val coverBrush = remember(playback.currentSong?.id) {
-        gradientArtBrush(playback.currentSong?.id ?: playback.currentSong?.title ?: "pulse")
-    }
+    val song = playback.currentSong
+    val seed = song?.id?.ifBlank { song.title } ?: "pulse"
+    val hues = remember(seed) { gradientArtHues(seed) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(playback.currentSong?.title ?: "") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    navigationIconContentColor = Color.White,
-                    titleContentColor = Color.White,
-                ),
-            )
-        },
-        containerColor = Color.Transparent,
-    ) { padding ->
-        Box(
+    // How far into the dismiss gesture we are, 0..1 -- drives the sheet's corner radius and
+    // how much the background gives up its color as it shrinks away.
+    val dismissProgress = (dragOffsetY / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+    val cornerRadius = 26.dp * dismissProgress
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationY = animatedOffsetY }
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(dismissNestedScrollConnection),
+    ) {
+        BreathingBackground(
+            hues = hues,
+            status = hapticStatus,
+            ticks = viewModel.ticks,
+            dimming = dismissProgress,
+        )
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationY = animatedOffsetY }
-                .background(coverBrush)
-                .nestedScroll(dismissNestedScrollConnection),
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Darkening scrim so overlaid text/controls stay legible over the generated cover.
+            Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.15f),
-                                Color.Black.copy(alpha = 0.55f),
-                                Color.Black.copy(alpha = 0.85f),
-                            ),
-                        ),
-                    ),
+                    .width(38.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f)),
             )
+
+            Spacer(Modifier.weight(1f))
+
+            Text(
+                text = song?.title.orEmpty(),
+                style = MaterialTheme.typography.displayLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = song?.artist.orEmpty(),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+
+            Spacer(Modifier.height(18.dp))
+            HapticStatusPill(status = hapticStatus, ticks = viewModel.ticks)
+
+            Spacer(Modifier.weight(1.4f))
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AmbientVisualizer(
-                        intensity = intensity,
-                        active = hapticStatus == HapticStatus.READY || hapticStatus == HapticStatus.REFINING,
-                        analyzing = hapticStatus == HapticStatus.ANALYZING,
-                    )
-                    Icon(
-                        Icons.Filled.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(0.22f),
-                        tint = Color.White.copy(alpha = 0.9f),
-                    )
-                }
-
-                Text(
-                    text = playback.currentSong?.title ?: "",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                )
-                Text(
-                    text = playback.currentSong?.artist ?: "",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.75f),
+                SeekBar(
+                    positionMs = playback.positionMs,
+                    durationMs = playback.durationMs,
+                    onSeek = viewModel::seekTo,
                 )
 
-                HapticStatusLabel(hapticStatus)
-
-                // Track the drag position locally and only commit a seek on release --
-                // calling seekTo() on every drag delta was spamming the player with
-                // real seeks (and rebuffering) for every pixel moved.
-                var dragFraction by remember { mutableStateOf<Float?>(null) }
-                val hasDuration = playback.durationMs > 0
-                val committedFraction = if (hasDuration) {
-                    // Position can briefly overshoot duration by a frame or two right at the end
-                    // of a track; clamp so the Slider never receives a value outside its 0..1
-                    // range (and stays well-defined if duration/position ever disagree).
-                    (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                Slider(
-                    value = dragFraction ?: committedFraction,
-                    onValueChange = { fraction -> dragFraction = fraction },
-                    onValueChangeFinished = {
-                        val fraction = dragFraction
-                        if (fraction != null) {
-                            viewModel.seekTo((fraction * playback.durationMs).toLong())
-                            dragFraction = null
-                        }
-                    },
-                    // A song with no readable duration (corrupt/unsupported file) has nothing
-                    // meaningful to seek within -- keep the slider visible but inert rather than
-                    // letting it be dragged around and silently no-op back to position 0.
-                    enabled = hasDuration,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                        disabledThumbColor = Color.White.copy(alpha = 0.4f),
-                        disabledActiveTrackColor = Color.White.copy(alpha = 0.4f),
-                        disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Spacer(Modifier.height(22.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TransportButton(
+                    TransportGlyph(
                         icon = Icons.Filled.SkipPrevious,
+                        contentDescription = "Previous",
+                        size = 34.dp,
                         onClick = viewModel::skipPrevious,
-                        sizeDp = 44.dp,
-                        iconFraction = 0.6f,
                     )
-                    TransportButton(
+                    Spacer(Modifier.width(48.dp))
+                    TransportGlyph(
                         icon = if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                        size = 52.dp,
                         onClick = viewModel::togglePlayPause,
-                        sizeDp = 76.dp,
-                        iconFraction = 0.5f,
-                        filled = true,
                     )
-                    TransportButton(
+                    Spacer(Modifier.width(48.dp))
+                    TransportGlyph(
                         icon = Icons.Filled.SkipNext,
+                        contentDescription = "Next",
+                        size = 34.dp,
                         onClick = viewModel::skipNext,
-                        sizeDp = 44.dp,
-                        iconFraction = 0.6f,
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        com.pulse.haptics.ui.components.HapticIntensitySlider(
-                            value = intensity,
-                            onValueChange = viewModel::setIntensity,
-                            label = "Haptic intensity",
-                        )
-                        VibrationTimingSlider(
-                            valueMs = latencyOffsetMs,
-                            onValueChangeFinished = viewModel::setLatencyOffsetMs,
-                        )
-                    }
-                }
+                Spacer(Modifier.height(28.dp))
+
+                IntensityBar(
+                    value = intensity,
+                    onValueChange = viewModel::setIntensity,
+                )
+
+                Spacer(Modifier.height(28.dp))
             }
         }
     }
 }
 
 /**
- * Ambient, non-sample-accurate visualizer: concentric rings pulse on a smooth infinite loop
- * whose amplitude scales with [intensity]. Only actively pulses once haptics are READY (nothing
- * meaningful to react to before then); shows a slow idle shimmer while ANALYZING so the screen
- * doesn't feel dead during the wait.
+ * The song's own two cover hues, full-bleed, breathing on every real haptic tick.
+ *
+ * This is the screen performing the concept rather than describing it: what the eye sees
+ * and what the hand feels are the same event, because both come off the tick flow the
+ * actuator is driven by. Amplitude and saturation escalate through the status states, so
+ * the picture visibly firms up as the analysis converges.
  */
 @Composable
-private fun AmbientVisualizer(intensity: Float, active: Boolean, analyzing: Boolean) {
-    val infinite = rememberInfiniteTransition(label = "visualizerPulse")
-    val pulse by infinite.animateFloat(
+private fun BreathingBackground(
+    hues: Pair<Color, Color>,
+    status: HapticStatus,
+    ticks: kotlinx.coroutines.flow.SharedFlow<com.pulse.haptics.data.model.HapticEvent>,
+    dimming: Float,
+) {
+    // Escalation targets per state -- see the status table in the design spec.
+    val targetAmplitude = when (status) {
+        HapticStatus.IDLE -> 0f
+        HapticStatus.ANALYZING -> 0f
+        HapticStatus.REFINING -> 0.030f
+        HapticStatus.READY -> 0.045f
+    }
+    val targetSaturation = when (status) {
+        HapticStatus.IDLE -> 0.40f
+        HapticStatus.ANALYZING -> 0.75f
+        HapticStatus.REFINING -> 0.92f
+        HapticStatus.READY -> 1.05f
+    }
+    val amplitude by animateFloatAsState(
+        targetValue = targetAmplitude,
+        animationSpec = tween(1200),
+        label = "breatheAmplitude",
+    )
+    val saturation by animateFloatAsState(
+        targetValue = targetSaturation,
+        animationSpec = tween(1200),
+        label = "breatheSaturation",
+    )
+
+    // One scale impulse per actual vibration.
+    var beat by remember { mutableStateOf(false) }
+    val beatScale by animateFloatAsState(
+        targetValue = if (beat) 1f + amplitude else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "breatheScale",
+    )
+    LaunchedEffect(ticks) {
+        ticks.collect {
+            beat = true
+            delay(90)
+            beat = false
+        }
+    }
+
+    // While analyzing there are no ticks yet, so a slow ambient drift stands in -- explicitly
+    // *not* beat-shaped, so it never implies a rhythm that isn't being felt.
+    val ambient = rememberInfiniteTransition(label = "playerAmbient")
+    val drift by ambient.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (active) 900 else 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
+            animation = tween(8_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "pulsePhase",
+        label = "playerAmbientDrift",
     )
-    val amplitude = if (active) intensity.coerceIn(0f, 1f) else if (analyzing) 0.15f else 0f
+    val analyzing = status == HapticStatus.ANALYZING || status == HapticStatus.IDLE
+    val driftOffset = if (analyzing) (drift - 0.5f) * 0.06f else 0f
 
-    // This Canvas redraws on every tick of the infinite pulse animation (dozens of times a
-    // second while a song is active). Build the ring stroke once per density rather than
-    // allocating a fresh Stroke object on every ring, on every frame.
-    val density = LocalDensity.current
-    val ringStroke = remember(density) { Stroke(width = with(density) { 3.dp.toPx() }) }
+    val background = MaterialTheme.colorScheme.background
+    val (hueA, hueB) = hues
+    val a = hueA.saturated(saturation).copy(alpha = 1f - dimming * 0.6f)
+    val b = hueB.saturated(saturation).copy(alpha = 1f - dimming * 0.6f)
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val maxRadius = size.minDimension / 2f
-        val ringCount = 3
-        for (ring in 0 until ringCount) {
-            val ringPhase = (pulse + ring / ringCount.toFloat()) % 1f
-            val radius = maxRadius * (0.35f + 0.65f * ringPhase) * (0.5f + 0.5f * amplitude)
-            val alpha = (1f - ringPhase) * (0.15f + 0.35f * amplitude)
-            if (alpha > 0.01f) {
-                drawCircle(
-                    color = Color.White.copy(alpha = alpha),
-                    radius = radius,
-                    center = center,
-                    style = ringStroke,
-                )
-            }
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { scaleX = beatScale; scaleY = beatScale },
+    ) {
+        // Oversized radial bloom: hue A as a light source high on the screen, hue B behind
+        // it, resolving into the app background well before the bottom controls.
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(a, b, background),
+                center = Offset(size.width * (0.5f + driftOffset), size.height * (0.32f + driftOffset)),
+                radius = size.maxDimension * 0.78f,
+            ),
+        )
+
+        // Scrims: keep the status bar area and the whole control stack legible regardless of
+        // which two hues this particular song landed on.
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(background.copy(alpha = 0.5f), Color.Transparent),
+                startY = 0f,
+                endY = size.height * 0.22f,
+            ),
+        )
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, background),
+                startY = size.height * 0.40f,
+                endY = size.height,
+            ),
+        )
+
+        // Grain, matching the cover-art treatment so the Player reads as the same material.
+        val grain = Color.Black.copy(alpha = 0.10f)
+        var y = 0f
+        while (y < size.height) {
+            drawRect(color = grain, topLeft = Offset(0f, y), size = Size(size.width, 1f))
+            y += 3f
         }
     }
 }
 
-@Composable
-private fun TransportButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-    sizeDp: androidx.compose.ui.unit.Dp,
-    iconFraction: Float,
-    filled: Boolean = false,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f),
-        label = "transportButtonScale",
+/** Cheap saturation nudge around the color's own luminance — enough to read as "coming alive". */
+private fun Color.saturated(factor: Float): Color {
+    val gray = 0.299f * red + 0.587f * green + 0.114f * blue
+    return Color(
+        red = (gray + (red - gray) * factor).coerceIn(0f, 1f),
+        green = (gray + (green - gray) * factor).coerceIn(0f, 1f),
+        blue = (gray + (blue - gray) * factor).coerceIn(0f, 1f),
+        alpha = alpha,
     )
+}
 
-    Surface(
-        shape = CircleShape,
-        color = if (filled) Color.White else Color.White.copy(alpha = 0.12f),
+/**
+ * The signature component: a glass pill whose equalizer bars bounce on the real haptic
+ * ticks, so the label's claim ("haptics on") is evidenced by the thing itself moving.
+ */
+@Composable
+private fun HapticStatusPill(
+    status: HapticStatus,
+    ticks: kotlinx.coroutines.flow.SharedFlow<com.pulse.haptics.data.model.HapticEvent>,
+) {
+    if (status == HapticStatus.IDLE) return
+
+    val text = when (status) {
+        HapticStatus.IDLE -> ""
+        HapticStatus.ANALYZING -> "Finding the beat…"
+        HapticStatus.REFINING -> "Haptics on · refining timing"
+        HapticStatus.READY -> "Locked to the beat"
+    }
+
+    // The moment analysis lands is the payoff, so it gets a brief bloom before settling.
+    var justLocked by remember { mutableStateOf(false) }
+    LaunchedEffect(status) {
+        if (status == HapticStatus.READY) {
+            justLocked = true
+            delay(2_500)
+            justLocked = false
+        }
+    }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val containerColor by animateColorAsState(
+        targetValue = if (justLocked) {
+            primary.copy(alpha = 0.30f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(400),
+        label = "statusPillFill",
+    )
+    val textColor = when (status) {
+        HapticStatus.ANALYZING -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    Box(
         modifier = Modifier
-            .size(sizeDp)
-            .graphicsLayer { scaleX = scale; scaleY = scale },
+            .clip(RoundedCornerShape(percent = 50))
+            .background(containerColor)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
-        IconButton(onClick = onClick, interactionSource = interactionSource) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (filled) Color.Black else Color.White,
-                modifier = Modifier.fillMaxSize(iconFraction),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MiniEqualizer(status = status, ticks = ticks)
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor,
+                maxLines = 1,
             )
         }
     }
 }
 
 /**
- * Actual actuator rise time varies by device, so the schedule-ahead compensation is tuned
- * by ear here rather than hardcoded: negative moves pulses earlier, positive moves them later.
+ * Three bars: an idle wave while analyzing (nothing is firing yet, so nothing should look
+ * like it is), then a snap on every real tick once haptics are live.
  */
 @Composable
-private fun VibrationTimingSlider(valueMs: Int, onValueChangeFinished: (Int) -> Unit) {
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val displayedMs = dragValue?.toInt() ?: valueMs
+private fun MiniEqualizer(
+    status: HapticStatus,
+    ticks: kotlinx.coroutines.flow.SharedFlow<com.pulse.haptics.data.model.HapticEvent>,
+) {
+    val live = status == HapticStatus.REFINING || status == HapticStatus.READY
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    var beat by remember { mutableStateOf(false) }
+    LaunchedEffect(ticks) {
+        ticks.collect {
+            beat = true
+            delay(80)
+            beat = false
+        }
+    }
+
+    val infinite = rememberInfiniteTransition(label = "eqIdle")
+    val wave by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1_400, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "eqIdleWave",
+    )
+
+    val barColor = if (live) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    }
+
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.height(12.dp),
+    ) {
+        repeat(3) { index ->
+            val phase = (wave + index * 0.22f) % 1f
+            val target = if (live) {
+                if (beat) 1f else 0.30f
+            } else {
+                0.35f + 0.4f * phase
+            }
+            val fraction by animateFloatAsState(
+                targetValue = target,
+                animationSpec = if (live) {
+                    spring(dampingRatio = 0.5f, stiffness = 900f)
+                } else {
+                    tween(160)
+                },
+                label = "eqBar$index",
+            )
+            Box(
+                modifier = Modifier
+                    .width(2.5f.dp)
+                    .fillMaxHeight(fraction.coerceIn(0.15f, 1f))
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(barColor),
+            )
+        }
+    }
+}
+
+/**
+ * Thumbless seek bar: the track itself is the control, thickening under the finger.
+ * Seeks commit on release rather than on every delta -- dragging used to fire a real seek
+ * (and a rebuffer) for every pixel moved.
+ */
+@Composable
+private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+    val hasDuration = durationMs > 0
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var pressed by remember { mutableStateOf(false) }
+
+    val committed = if (hasDuration) {
+        (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val fraction = dragFraction ?: committed
+
+    val trackHeight by animateFloatAsState(
+        targetValue = if (pressed) 10f else 7f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "seekTrackHeight",
+    )
+
+    val onSurface = MaterialTheme.colorScheme.onBackground
+    var widthPx by remember { mutableFloatStateOf(1f) }
+
+    Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(onSurface.copy(alpha = 0.22f))
+                .then(
+                    if (!hasDuration) {
+                        Modifier
+                    } else {
+                        Modifier.pointerInput(durationMs) {
+                            widthPx = size.width.toFloat()
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    pressed = true
+                                    dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
+                                },
+                                onDragEnd = {
+                                    pressed = false
+                                    dragFraction?.let { onSeek((it * durationMs).toLong()) }
+                                    dragFraction = null
+                                },
+                                onDragCancel = {
+                                    pressed = false
+                                    dragFraction = null
+                                },
+                                onHorizontalDrag = { change, delta ->
+                                    change.consume()
+                                    dragFraction = ((dragFraction ?: committed) + delta / widthPx)
+                                        .coerceIn(0f, 1f)
+                                },
+                            )
+                        }.pointerInput(durationMs) {
+                            widthPx = size.width.toFloat()
+                            detectTapGestures { offset ->
+                                onSeek(((offset.x / widthPx).coerceIn(0f, 1f) * durationMs).toLong())
+                            }
+                        }
+                    },
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(onSurface.copy(alpha = 0.95f)),
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = formatTime((fraction * durationMs).toLong()),
+                style = MaterialTheme.typography.labelMedium,
+                color = onSurface.copy(alpha = 0.55f),
+            )
+            Text(
+                text = if (hasDuration) "−${formatTime(durationMs - (fraction * durationMs).toLong())}" else "",
+                style = MaterialTheme.typography.labelMedium,
+                color = onSurface.copy(alpha = 0.55f),
+            )
+        }
+    }
+}
+
+/** Thumbless intensity fader, cream-to-ember, previewing haptics live as it moves. */
+@Composable
+private fun IntensityBar(value: Float, onValueChange: (Float) -> Unit) {
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val onSurface = MaterialTheme.colorScheme.onBackground
+    val primary = MaterialTheme.colorScheme.primary
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(onSurface.copy(alpha = 0.4f)),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(onSurface.copy(alpha = 0.22f))
+                    .pointerInput(Unit) {
+                        widthPx = size.width.toFloat()
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                onValueChange((offset.x / widthPx).coerceIn(0f, 1f))
+                            },
+                            onHorizontalDrag = { change, delta ->
+                                change.consume()
+                                onValueChange((value + delta / widthPx).coerceIn(0f, 1f))
+                            },
+                        )
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(value.coerceIn(0f, 1f))
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            Brush.horizontalGradient(listOf(onSurface.copy(alpha = 0.9f), primary)),
+                        ),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(onSurface.copy(alpha = 0.75f)),
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         Text(
-            text = "Vibration timing: ${if (displayedMs > 0) "+" else ""}${displayedMs}ms",
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
-        )
-        Slider(
-            value = dragValue ?: valueMs.toFloat(),
-            valueRange = -200f..100f,
-            onValueChange = { dragValue = it },
-            onValueChangeFinished = {
-                val ms = dragValue
-                if (ms != null) {
-                    onValueChangeFinished(ms.toInt())
-                    dragValue = null
-                }
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-            ),
-            modifier = Modifier.fillMaxWidth(),
+            text = "HAPTIC INTENSITY",
+            style = MaterialTheme.typography.labelSmall,
+            color = onSurface.copy(alpha = 0.45f),
         )
     }
 }
 
+/** Glyph-only transport control — no container, just the icon and a press bounce. */
 @Composable
-private fun HapticStatusLabel(status: HapticStatus) {
-    val text = when (status) {
-        HapticStatus.IDLE -> ""
-        HapticStatus.ANALYZING -> "Finding the beat…"
-        HapticStatus.REFINING -> "Haptics on — refining timing…"
-        HapticStatus.READY -> "Haptics locked to the beat"
+private fun TransportGlyph(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.85f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "transportScale",
+    )
+    val latestOnClick by rememberUpdatedState(onClick)
+
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
+                    onTap = { latestOnClick() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer { scaleX = scale; scaleY = scale },
+        )
     }
-    if (text.isNotEmpty()) {
-        Text(text = text, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f))
-    }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSeconds = (abs(ms) / 1000L)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
