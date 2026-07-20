@@ -3,6 +3,7 @@ package com.pulse.haptics
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +35,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val preferences = (application as PulseApplication).locator.preferences
+        val locator = (application as PulseApplication).locator
+        val preferences = locator.preferences
 
         setContent {
             // null while the very first DataStore read is in flight -- briefly show an
@@ -69,6 +71,19 @@ class MainActivity : ComponentActivity() {
                             // we actually trigger the system dialog.
                             requestRuntimePermissionsIfNeeded()
                             onboardingCompleted = true
+                        },
+                        onPulse = {
+                            // Same tick the player uses, not a decorative timer: a real
+                            // vibration on the same beat the orb visually pulses on.
+                            val profile = locator.deviceHapticProfile
+                            if (profile.hasVibrator) {
+                                val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                                } else {
+                                    VibrationEffect.createOneShot(20L, VibrationEffect.DEFAULT_AMPLITUDE)
+                                }
+                                profile.vibrator.vibrate(effect)
+                            }
                         },
                     )
 
