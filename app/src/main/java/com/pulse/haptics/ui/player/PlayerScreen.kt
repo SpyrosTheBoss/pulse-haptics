@@ -13,7 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -683,17 +682,26 @@ private fun IntensityBar(value: Float, onValueChange: (Float) -> Unit) {
                     .height(7.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(onSurface.copy(alpha = 0.22f))
+                    // Unified press/drag/release loop: the old drag-only detector ignored a
+                    // plain tap entirely (onDragStart only fires past touch slop) and let the
+                    // Player's scroll/dismiss gestures steal a small drag. Consuming each
+                    // event claims the pointer, and a bare press now sets the value too.
                     .pointerInput(Unit) {
                         widthPx = size.width.toFloat()
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                onValueChange((offset.x / widthPx).coerceIn(0f, 1f))
-                            },
-                            onHorizontalDrag = { change, delta ->
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            onValueChange((down.position.x / widthPx).coerceIn(0f, 1f))
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
                                 change.consume()
-                                onValueChange((value + delta / widthPx).coerceIn(0f, 1f))
-                            },
-                        )
+                                onValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
+                            }
+                        }
                     },
             ) {
                 Box(

@@ -7,8 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -290,19 +292,26 @@ private fun TickFader(
             .fillMaxWidth()
             .height(FaderThumbHeight)
             .semantics { contentDescription = "Haptic intensity $percent percent" }
+            // One unified press/drag/release loop instead of stacked drag + tap detectors.
+            // The stacked version raced for the pointer, and inside the Settings screen's
+            // vertical scroll a press with the slightest movement (routine with an scrcpy
+            // mouse) got stolen by the scroll container before either detector claimed it --
+            // so the fader "didn't press sometimes". Consuming each event here claims the
+            // pointer outright; a pure press with no movement still commits on release.
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset -> onDragTo(offset.x) },
-                    onDragEnd = { commit() },
-                    onDragCancel = { commit() },
-                ) { change, _ ->
-                    change.consume()
-                    onDragTo(change.position.x)
-                }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    onDragTo(offset.x)
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    onDragTo(down.position.x)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        onDragTo(change.position.x)
+                    }
                     commit()
                 }
             },
@@ -463,19 +472,22 @@ private fun CenteredZeroSlider(
                 .fillMaxWidth()
                 .height(TrimThumbSize)
                 .semantics { contentDescription = "Beat timing trim ${valueMs} milliseconds" }
+                // Unified press/drag/release loop -- see the TickFader note above on why the
+                // stacked detectors dropped presses inside the scrolling Settings screen.
                 .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset -> onDragTo(offset.x) },
-                        onDragEnd = { lastDetented = false; onCommit() },
-                        onDragCancel = { lastDetented = false; onCommit() },
-                    ) { change, _ ->
-                        change.consume()
-                        onDragTo(change.position.x)
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        onDragTo(offset.x)
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        onDragTo(down.position.x)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            onDragTo(change.position.x)
+                        }
                         lastDetented = false
                         onCommit()
                     }
@@ -644,9 +656,14 @@ private fun SegmentPill(
                     modifier = Modifier
                         .width(segmentWidth)
                         .height(SegmentPillHeight)
-                        .pointerInput(index) {
-                            detectTapGestures { if (!selected) onSelect(index) }
-                        },
+                        // .clickable, not a raw detectTapGestures: it cooperates with the
+                        // enclosing vertical scroll's gesture arbitration, so a clean tap
+                        // still fires instead of being swallowed by the scroll container the
+                        // way the raw detector's up-event was.
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { if (!selected) onSelect(index) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
