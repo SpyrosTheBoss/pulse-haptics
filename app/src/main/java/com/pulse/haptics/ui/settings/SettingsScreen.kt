@@ -8,8 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pulse.haptics.audio.LibraryAnalysisRunner
 import com.pulse.haptics.data.model.HapticStyle
+import com.pulse.haptics.ui.components.horizontalTrackInput
 import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import com.pulse.haptics.haptics.HapticTier
@@ -292,29 +290,13 @@ private fun TickFader(
             .fillMaxWidth()
             .height(FaderThumbHeight)
             .semantics { contentDescription = "Haptic intensity $percent percent" }
-            // One unified press/drag/release loop instead of stacked drag + tap detectors.
-            // The stacked version raced for the pointer, and inside the Settings screen's
-            // vertical scroll a press with the slightest movement (routine with an scrcpy
-            // mouse) got stolen by the scroll container before either detector claimed it --
-            // so the fader "didn't press sometimes". Consuming each event here claims the
-            // pointer outright; a pure press with no movement still commits on release.
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    onDragTo(down.position.x)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            break
-                        }
-                        change.consume()
-                        onDragTo(change.position.x)
-                    }
-                    commit()
-                }
-            },
+            // Shared track-gesture handler: tap-to-set + drag that fires a preview pulse per
+            // tick crossed, while vertical drags fall through to the Settings screen's scroll
+            // instead of being captured here (see horizontalTrackInput).
+            .horizontalTrackInput(
+                onValue = { x, _ -> onDragTo(x) },
+                onCommit = { commit() },
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -472,26 +454,15 @@ private fun CenteredZeroSlider(
                 .fillMaxWidth()
                 .height(TrimThumbSize)
                 .semantics { contentDescription = "Beat timing trim ${valueMs} milliseconds" }
-                // Unified press/drag/release loop -- see the TickFader note above on why the
-                // stacked detectors dropped presses inside the scrolling Settings screen.
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        onDragTo(down.position.x)
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            onDragTo(change.position.x)
-                        }
+                // Shared track-gesture handler -- tap-to-set + drag with the zero detent,
+                // vertical drags left to the Settings scroll (see horizontalTrackInput).
+                .horizontalTrackInput(
+                    onValue = { x, _ -> onDragTo(x) },
+                    onCommit = {
                         lastDetented = false
                         onCommit()
-                    }
-                },
+                    },
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
             val widthDp: Dp = maxWidth

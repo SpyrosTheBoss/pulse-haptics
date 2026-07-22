@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -90,19 +89,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      * Warms the haptic cache for the whole library in the background so playback rarely hits
      * the fallback path.
      *
-     * Only songs without a current cached timeline are enqueued. Enqueuing everything (the
-     * previous behavior) starved the tail of the sorted library: each play cancels the whole
-     * prewarm queue (see TAG_PREWARM), it only refills on the next rescan, and every refill
-     * spent its short pre-cancellation life re-churning through 100+ cache-hit no-op jobs
-     * before reaching the songs that actually needed work -- so titles late in the sort
-     * order never got analyzed. Skipping cached songs up front means each refill starts at
-     * the real work. (A song whose *file changed* since caching is also skipped here; the
-     * foreground analysis on first play still catches that case via its lastModified check.)
+     * Only songs without a *current* cached timeline are enqueued (no row, older analyzer
+     * version, or a changed source file). Enqueuing everything (the original behavior)
+     * starved the tail of the sorted library: each play cancels the whole prewarm queue (see
+     * TAG_PREWARM), it only refills on the next rescan, and every refill spent its short
+     * pre-cancellation life re-churning through 100+ cache-hit no-op jobs before reaching the
+     * songs that actually needed work -- so titles late in the sort order never got analyzed.
+     * Filtering to songs that need work means each refill starts at the real work while still
+     * re-analyzing files that changed on disk.
      */
     private suspend fun enqueuePreAnalysis(songs: List<Song>) {
-        val analyzed = locator.hapticTimelineRepository.analyzedSongIds().first()
+        val pending = locator.hapticTimelineRepository.songsNeedingAnalysis(songs)
         val workManager = WorkManager.getInstance(getApplication())
-        songs.filter { it.id !in analyzed }.forEach { song ->
+        pending.forEach { song ->
             val request = OneTimeWorkRequestBuilder<HapticAnalysisWorker>()
                 .setInputData(HapticAnalysisWorker.inputData(song))
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())

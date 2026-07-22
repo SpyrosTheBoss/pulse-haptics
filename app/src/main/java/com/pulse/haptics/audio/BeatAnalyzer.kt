@@ -239,13 +239,6 @@ object BeatAnalyzer {
         )
     }
 
-    /** Fast, coarse tempo estimate from a short prefix, for the real-time fallback timeline. */
-    fun quickBpm(sampleRate: Int, mono: FloatArray): Float {
-        val windowSize = max(256, (sampleRate * WINDOW_MS / 1000f).toInt())
-        val bass = Biquad.lowPass(sampleRate, cutoffHz = 150f, q = 0.9f).process(mono)
-        return estimateBpm(windowEnergies(bass, windowSize), windowSize, sampleRate)
-    }
-
     private fun windowEnergies(signal: FloatArray, windowSize: Int): FloatArray {
         val count = signal.size / windowSize
         val energies = FloatArray(count)

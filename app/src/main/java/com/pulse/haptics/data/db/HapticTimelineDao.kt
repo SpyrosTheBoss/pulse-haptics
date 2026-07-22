@@ -11,6 +11,12 @@ data class SongBpmRow(
     val bpm: Float,
 )
 
+/** Cache-validity key: a cached timeline is current iff both columns still match the song. */
+data class TimelineKey(
+    val songId: String,
+    val sourceLastModified: Long,
+)
+
 @Dao
 interface HapticTimelineDao {
     @Query("SELECT * FROM haptic_timelines WHERE songId = :songId LIMIT 1")
@@ -26,6 +32,14 @@ interface HapticTimelineDao {
     /** Live tempo per analyzed song, without deserializing the (large) events JSON. */
     @Query("SELECT songId, bpm FROM haptic_timelines WHERE analysisVersion = :version")
     fun songBpms(version: Int): Flow<List<SongBpmRow>>
+
+    /**
+     * One-shot cache-validity keys for songs analyzed at [version]. Callers pair each
+     * songId with its cached sourceLastModified to skip only songs whose file is unchanged,
+     * so a replaced file (same id, new lastModified) still gets re-analyzed.
+     */
+    @Query("SELECT songId, sourceLastModified FROM haptic_timelines WHERE analysisVersion = :version")
+    suspend fun currentKeys(version: Int): List<TimelineKey>
 
     @Upsert
     suspend fun upsert(entity: HapticTimelineEntity)

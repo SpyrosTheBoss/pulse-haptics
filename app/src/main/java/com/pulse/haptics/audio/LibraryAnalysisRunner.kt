@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The Experimental zone's "analyze everything now" engine: an explicit, user-initiated
@@ -52,12 +53,16 @@ class LibraryAnalysisRunner(
         job = scope.launch {
             // The library list is populated by an async SAF scan on app start. Pressing the
             // button before that scan lands used to read an empty list and conclude
-            // "everything is analyzed" -- so wait for a non-empty scan instead of trusting
-            // a snapshot. (Cancellable via the same Stop button if there's truly no folder.)
+            // "everything is analyzed" -- so wait (briefly) for a non-empty scan rather than
+            // trusting a snapshot. The timeout keeps an empty/no-folder library from parking
+            // the card in "Preparing" forever: after it, report nothing-to-do and stop.
             _state.value = State.Preparing
-            val songs = librarySongs.first { it.isNotEmpty() }
-            val analyzed = repository.analyzedSongIds().first()
-            val pending = songs.filter { it.id !in analyzed }
+            val songs = withTimeoutOrNull(SCAN_WAIT_MS) { librarySongs.first { it.isNotEmpty() } }
+            if (songs.isNullOrEmpty()) {
+                _state.value = State.Finished(analyzed = 0, attempted = 0)
+                return@launch
+            }
+            val pending = repository.songsNeedingAnalysis(songs)
             if (pending.isEmpty()) {
                 _state.value = State.Finished(analyzed = 0, attempted = 0)
                 return@launch
@@ -84,5 +89,10 @@ class LibraryAnalysisRunner(
         job?.cancel()
         job = null
         _state.value = State.Idle
+    }
+
+    private companion object {
+        // How long to wait for the initial library scan before concluding there's nothing to do.
+        const val SCAN_WAIT_MS = 8_000L
     }
 }

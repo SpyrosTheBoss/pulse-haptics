@@ -63,9 +63,17 @@ class PlayerController(private val context: Context) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val song = queue.find { it.id == mediaItem?.mediaId }
+            // A new media item always begins at position 0 (auto-advance or user skip). Reset
+            // the cached position immediately so a reader between now and the next periodic
+            // refresh -- notably PlayerViewModel seeding the haptic engine's seek on song
+            // change -- doesn't see the *previous* track's position and skip the new song's
+            // early beats. Without this, skipping a few seconds into a track delayed its
+            // haptics by exactly how far the previous one had played.
+            cachePosition(0L)
             _state.value = _state.value.copy(
                 currentSong = song,
                 durationMs = song?.durationMs ?: 0L,
+                positionMs = 0L,
             )
         }
     }

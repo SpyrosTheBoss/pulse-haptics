@@ -32,9 +32,13 @@ class HapticTimelineRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Emits the precise timeline once analysis (or a cache hit) produces one. */
+    /**
+     * Emits the precise timeline once analysis (or a cache hit) produces one. This is the
+     * foreground path -- the actively-playing song -- so it asks for the parallel decode to
+     * minimize time-to-first-haptic on a cache miss.
+     */
     fun timelineFlow(song: Song): Flow<HapticTimeline> = flow {
-        val precise = analyzeAndCache(song)
+        val precise = analyzeAndCache(song, parallel = true)
         if (precise != null) emit(precise)
     }.flowOn(Dispatchers.Default)
 
@@ -47,6 +51,19 @@ class HapticTimelineRepository(
         dao.songBpms(BeatAnalyzer.ANALYSIS_VERSION).map { rows -> rows.associate { it.songId to it.bpm } }
 
     /**
+     * Of [songs], the ones without a current cached timeline -- i.e. no cache row, or one
+     * from an older analyzer version, or one whose source file has changed since caching
+     * (sourceLastModified mismatch). Both bulk enqueue paths ([HapticAnalysisWorker]
+     * pre-warm and the Experimental sweep) filter through this so they neither churn through
+     * up-to-date songs nor silently skip a song whose file was replaced.
+     */
+    suspend fun songsNeedingAnalysis(songs: List<Song>): List<Song> {
+        val current = dao.currentKeys(BeatAnalyzer.ANALYSIS_VERSION)
+            .associate { it.songId to it.sourceLastModified }
+        return songs.filter { current[it.id] != it.lastModified }
+    }
+
+    /**
      * Decodes, analyzes, and caches the precise timeline for [song].
      *
      * Callers can race here: [HapticAnalysisWorker] pre-warms the cache in the background
@@ -57,7 +74,7 @@ class HapticTimelineRepository(
      * to wait re-checks the cache before decoding, since the winner has likely already cached
      * a fresh result by the time the lock is released.
      */
-    suspend fun analyzeAndCache(song: Song): HapticTimeline? {
+    suspend fun analyzeAndCache(song: Song, parallel: Boolean = false): HapticTimeline? {
         val lock = analysisLocks.computeIfAbsent(song.id) { Mutex() }
         return lock.withLock {
             val cached = dao.get(song.id)
@@ -69,7 +86,7 @@ class HapticTimelineRepository(
             }
 
             val decoded = withContext(Dispatchers.IO) {
-                AudioDecoder.decode(context, Uri.parse(song.uri), songDurationMs = song.durationMs)
+                AudioDecoder.decode(context, Uri.parse(song.uri), song.durationMs, parallel = parallel)
             } ?: return@withLock null
             if (decoded.mono.isEmpty()) return@withLock null
             val timeline = BeatAnalyzer.analyze(decoded.sampleRate, decoded.mono).copy(songId = song.id)

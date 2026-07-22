@@ -31,6 +31,13 @@ data class WorkoutMatch(
     val effectiveSpm: Float,
 )
 
+/** Everything the Workout screen renders below the cadence control, derived in one pass. */
+data class WorkoutUiState(
+    val matches: List<WorkoutMatch> = emptyList(),
+    /** Songs that can't be matched yet because their analysis hasn't landed. */
+    val pendingCount: Int = 0,
+)
+
 /**
  * Backs the Workout screen: pick a target cadence (steps per minute) and get the songs
  * whose analyzed BPM -- straight, half-time, or double-time -- lands on it. Runs entirely
@@ -44,19 +51,19 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     private val _cadence = MutableStateFlow(170)
     val cadence: StateFlow<Int> = _cadence.asStateFlow()
 
-    val matches: StateFlow<List<WorkoutMatch>> = combine(
+    // One combine over librarySongs + the songBpms() Room flow: the matches and the
+    // still-pending count are both derived in the same pass, so there's a single DB observer
+    // rather than two independent subscriptions recomputing over the whole library twice.
+    val uiState: StateFlow<WorkoutUiState> = combine(
         locator.librarySongs,
         locator.hapticTimelineRepository.songBpms(),
         _cadence,
-    ) { songs, bpms, cadence -> buildMatches(songs, bpms, cadence) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /** Songs that can't be matched yet because their analysis hasn't landed. */
-    val pendingCount: StateFlow<Int> = combine(
-        locator.librarySongs,
-        locator.hapticTimelineRepository.songBpms(),
-    ) { songs, bpms -> songs.count { it.id !in bpms } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    ) { songs, bpms, cadence ->
+        WorkoutUiState(
+            matches = buildMatches(songs, bpms, cadence),
+            pendingCount = songs.count { it.id !in bpms },
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkoutUiState())
 
     init {
         viewModelScope.launch {

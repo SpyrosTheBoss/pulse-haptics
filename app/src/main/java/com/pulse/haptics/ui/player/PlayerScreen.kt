@@ -61,9 +61,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import com.pulse.haptics.ui.components.horizontalTrackInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -532,7 +531,6 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
     )
 
     val onSurface = MaterialTheme.colorScheme.onBackground
-    var widthPx by remember { mutableFloatStateOf(1f) }
 
     Column {
         Box(
@@ -545,36 +543,17 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
                     if (!hasDuration) {
                         Modifier
                     } else {
-                        // A single gesture loop covering both tap-to-seek and drag, rather than
-                        // two separate detectHorizontalDragGestures/detectTapGestures blocks --
-                        // stacked detectors race for the same pointer stream and their
-                        // down/up bookkeeping fights over who owns the gesture. That race is
-                        // mostly invisible with a real finger's dense stream of small move
-                        // events, but scrcpy's mouse-simulated touch sends coarser, less
-                        // frequent moves and reliably tripped it, making drags feel like they
-                        // kept getting cut short instead of tracking the cursor.
-                        Modifier.pointerInput(durationMs) {
-                            widthPx = size.width.toFloat()
-                            awaitEachGesture {
-                                val down = awaitFirstDown()
-                                pressed = true
-                                dragFraction = (down.position.x / widthPx).coerceIn(0f, 1f)
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        break
-                                    }
-                                    change.consume()
-                                    dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
-                                }
-                                pressed = false
+                        // Shared track-gesture handler: tap-to-seek + drag, and (unlike a
+                        // raw consume-everything loop) vertical drags fall through to the
+                        // Player's scroll / swipe-to-dismiss instead of being swallowed here.
+                        Modifier.horizontalTrackInput(
+                            onPressed = { pressed = it },
+                            onValue = { x, widthPx -> dragFraction = (x / widthPx).coerceIn(0f, 1f) },
+                            onCommit = {
                                 dragFraction?.let { onSeek((it * durationMs).toLong()) }
                                 dragFraction = null
-                            }
-                        }
+                            },
+                        )
                     },
                 ),
         ) {
@@ -663,7 +642,6 @@ private fun FeelOnlyToggle(active: Boolean, onToggle: () -> Unit) {
 /** Thumbless intensity fader, cream-to-ember, previewing haptics live as it moves. */
 @Composable
 private fun IntensityBar(value: Float, onValueChange: (Float) -> Unit) {
-    var widthPx by remember { mutableFloatStateOf(1f) }
     val onSurface = MaterialTheme.colorScheme.onBackground
     val primary = MaterialTheme.colorScheme.primary
 
@@ -682,27 +660,11 @@ private fun IntensityBar(value: Float, onValueChange: (Float) -> Unit) {
                     .height(7.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(onSurface.copy(alpha = 0.22f))
-                    // Unified press/drag/release loop: the old drag-only detector ignored a
-                    // plain tap entirely (onDragStart only fires past touch slop) and let the
-                    // Player's scroll/dismiss gestures steal a small drag. Consuming each
-                    // event claims the pointer, and a bare press now sets the value too.
-                    .pointerInput(Unit) {
-                        widthPx = size.width.toFloat()
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            onValueChange((down.position.x / widthPx).coerceIn(0f, 1f))
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
-                                }
-                                change.consume()
-                                onValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
-                            }
-                        }
-                    },
+                    // Tap-to-set + drag, with vertical drags falling through to the Player's
+                    // scroll / swipe-to-dismiss (see horizontalTrackInput).
+                    .horizontalTrackInput(
+                        onValue = { x, widthPx -> onValueChange((x / widthPx).coerceIn(0f, 1f)) },
+                    ),
             ) {
                 Box(
                     modifier = Modifier

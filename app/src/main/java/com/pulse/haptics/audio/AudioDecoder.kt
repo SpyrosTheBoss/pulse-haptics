@@ -26,13 +26,21 @@ data class DecodedAudio(val sampleRate: Int, val mono: FloatArray)
  *
  * The DSP that consumes this (see [BeatAnalyzer]) is cheap -- tens of
  * milliseconds even for a long song -- so decode is the real cost of
- * analysis, and it's CPU-bound software codec work. A song longer than
- * [MIN_SEGMENT_SONG_MS] is split into a handful of time-ranges and decoded
- * concurrently on separate [MediaExtractor]/[MediaCodec] instances (one per
- * core, capped at [MAX_SEGMENTS]) instead of one long sequential pass on a
- * single core. Standard audio frames (AAC/MP3) are independently decodable
- * at any boundary, so this only changes how fast the PCM is produced --
- * [BeatAnalyzer] itself, and therefore detection quality, is untouched.
+ * analysis, and it's CPU-bound software codec work. When [parallel] is set and
+ * the song is longer than [MIN_SEGMENT_SONG_MS], it's split into a handful of
+ * time-ranges and decoded concurrently on separate [MediaExtractor]/[MediaCodec]
+ * instances (one per core, capped at [MAX_SEGMENTS]) instead of one long
+ * sequential pass on a single core. Standard audio frames (AAC/MP3) are
+ * independently decodable at any boundary, so this only changes how fast the
+ * PCM is produced -- [BeatAnalyzer] itself, and therefore detection quality, is
+ * untouched.
+ *
+ * [parallel] is left false for background/bulk callers (pre-warm worker, the
+ * Experimental full-library sweep): several concurrent [MediaCodec] instances
+ * would compete for the device's limited codec pool with the one ExoPlayer
+ * needs for actual playback, stalling the song the user is trying to hear.
+ * Only the foreground path -- where time-to-first-haptic is what's felt -- asks
+ * for the parallel decode.
  */
 object AudioDecoder {
 
@@ -40,7 +48,7 @@ object AudioDecoder {
     // overhead than it saves -- short clips already decode fast sequentially.
     private const val MIN_SEGMENT_SONG_MS = 20_000L
 
-    // Comfortably covers seek-rounding to the nearest sync frame plus any codec priming --
+    // Comfortably covers seek-rounding to the previous sync frame plus any codec priming --
     // generous headroom, not a hard requirement, since audio frames are independently
     // decodable. Far larger than the onset detector's own timing tolerances (180ms bass
     // refractory, a 15%-of-beat-period grid-snap window), so any seam here is invisible
@@ -49,9 +57,10 @@ object AudioDecoder {
     private const val MAX_SEGMENTS = 4
 
     /**
-     * Decodes at most [maxDurationMs] of audio (0 = whole file). [songDurationMs] is the
-     * already-known song length (from the library scan), used to plan concurrent segments
-     * without a second format probe.
+     * Fully decodes [uri] to mono PCM. [songDurationMs] is the already-known song length
+     * (from the library scan), used to plan concurrent segments without a second format
+     * probe. [parallel] enables the concurrent multi-segment decode (see the class doc for
+     * why it defaults off).
      *
      * Suspends (rather than blocking outright) so that a cancelled parent coroutine -- e.g.
      * the user skipping to the next song mid-analysis -- can interrupt the decode loop
@@ -61,17 +70,16 @@ object AudioDecoder {
         context: Context,
         uri: Uri,
         songDurationMs: Long,
-        maxDurationMs: Long = 0L,
+        parallel: Boolean = false,
     ): DecodedAudio? {
         val segmentCount = when {
-            maxDurationMs > 0L -> 1
+            !parallel -> 1
             songDurationMs < MIN_SEGMENT_SONG_MS -> 1
             else -> min(MAX_SEGMENTS, Runtime.getRuntime().availableProcessors())
         }
 
         if (segmentCount <= 1) {
-            val trimEndMs = maxDurationMs.takeIf { it > 0L }
-            return decodeRange(context, uri, seekStartMs = 0L, trimStartMs = 0L, trimEndMs = trimEndMs)
+            return decodeRange(context, uri, seekStartMs = 0L, trimStartMs = 0L, trimEndMs = null)
         }
 
         return coroutineScope {
@@ -123,7 +131,12 @@ object AudioDecoder {
             val format = extractor.getTrackFormat(trackIndex)
             extractor.selectTrack(trackIndex)
             if (seekStartMs > 0L) {
-                extractor.seekTo(seekStartMs * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                // PREVIOUS_SYNC (not CLOSEST_SYNC): guarantees landing at or before the seek
+                // target, so the overlap window is never eaten by a seek that rounds *past*
+                // trimStart. CLOSEST_SYNC could round up to a sync frame after trimStart when
+                // sync frames are sparser than SEGMENT_OVERLAP_MS, leaving the gap between the
+                // previous segment's end and this segment's first emitted frame undecoded.
+                extractor.seekTo(seekStartMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return null

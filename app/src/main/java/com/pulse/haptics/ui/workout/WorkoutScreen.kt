@@ -8,8 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,18 +31,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulse.haptics.ui.components.IslandContentBottomPadding
+import com.pulse.haptics.ui.components.horizontalTrackInput
 import com.pulse.haptics.ui.player.PlayerViewModel
 import com.pulse.haptics.ui.theme.RadiusFullPercent
 import com.pulse.haptics.ui.theme.RadiusLg
@@ -76,8 +74,9 @@ fun WorkoutScreen(
     onOpenPlayer: () -> Unit,
 ) {
     val cadence by viewModel.cadence.collectAsState()
-    val matches by viewModel.matches.collectAsState()
-    val pendingCount by viewModel.pendingCount.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val matches = uiState.matches
+    val pendingCount = uiState.pendingCount
 
     Column(
         modifier = Modifier
@@ -228,7 +227,7 @@ private fun CadenceCard(
 private fun CadenceBar(value: Int, onPreview: (Int) -> Unit, onCommit: (Int) -> Unit) {
     val range = WorkoutViewModel.CadenceMax - WorkoutViewModel.CadenceMin
     var pressed by remember { mutableStateOf(false) }
-    var widthPx by remember { mutableFloatStateOf(1f) }
+    val latest = remember { mutableIntStateOf(value) }
 
     val trackHeight by animateFloatAsState(
         targetValue = if (pressed) 10f else 7f,
@@ -237,9 +236,6 @@ private fun CadenceBar(value: Int, onPreview: (Int) -> Unit, onCommit: (Int) -> 
     )
     val fraction = (value - WorkoutViewModel.CadenceMin).toFloat() / range
 
-    fun cadenceForX(x: Float): Int =
-        (WorkoutViewModel.CadenceMin + (x / widthPx).coerceIn(0f, 1f) * range).roundToInt()
-
     val onSurface = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = Modifier
@@ -247,28 +243,19 @@ private fun CadenceBar(value: Int, onPreview: (Int) -> Unit, onCommit: (Int) -> 
             .height(trackHeight.dp)
             .clip(RoundedCornerShape(percent = RadiusFullPercent))
             .background(onSurface.copy(alpha = 0.15f))
-            .pointerInput(Unit) {
-                widthPx = size.width.toFloat()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    pressed = true
-                    var latest = cadenceForX(down.position.x)
-                    onPreview(latest)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            break
-                        }
-                        change.consume()
-                        latest = cadenceForX(change.position.x)
-                        onPreview(latest)
-                    }
-                    pressed = false
-                    onCommit(latest)
-                }
-            },
+            // Shared track-gesture handler: tap-to-set + drag, vertical drags fall through to
+            // the Workout LazyColumn instead of being captured (see horizontalTrackInput).
+            .horizontalTrackInput(
+                onPressed = { pressed = it },
+                onValue = { x, widthPx ->
+                    val cadence = (
+                        WorkoutViewModel.CadenceMin + (x / widthPx).coerceIn(0f, 1f) * range
+                        ).roundToInt()
+                    latest.intValue = cadence
+                    onPreview(cadence)
+                },
+                onCommit = { onCommit(latest.intValue) },
+            ),
     ) {
         Box(
             modifier = Modifier
