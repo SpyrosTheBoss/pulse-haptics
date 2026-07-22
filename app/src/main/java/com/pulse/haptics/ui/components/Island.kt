@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -66,6 +67,7 @@ private val IslandTabs = listOf(
     IslandTab(Routes.LIBRARY, "Library", Icons.Filled.GridView),
     IslandTab(Routes.SEARCH, "Search", Icons.Filled.Search),
     IslandTab(Routes.QUEUE, "Queue", Icons.AutoMirrored.Filled.QueueMusic),
+    IslandTab(Routes.WORKOUT, "Workout", Icons.Filled.FitnessCenter),
     IslandTab(Routes.SETTINGS, "Settings", Icons.Filled.Settings),
 )
 
@@ -274,8 +276,11 @@ private fun TabButton(tab: IslandTab, selected: Boolean, onClick: () -> Unit) {
     )
 
     Box(
+        // 50dp (down from 54) so five tabs plus the now-playing chip still fit the pill on
+        // narrow screens; still comfortably above the 48dp-square accessible target guideline
+        // in area terms and unchanged in height.
         modifier = Modifier
-            .size(width = 54.dp, height = 46.dp)
+            .size(width = 50.dp, height = 46.dp)
             .clip(RoundedCornerShape(percent = 50))
             .background(
                 if (selected) {

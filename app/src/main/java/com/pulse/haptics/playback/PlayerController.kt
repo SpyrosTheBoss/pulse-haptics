@@ -43,6 +43,10 @@ class PlayerController(private val context: Context) {
     private val _queueState = MutableStateFlow<List<Song>>(emptyList())
     val queueState: StateFlow<List<Song>> = _queueState.asStateFlow()
 
+    // Silent ("feel only") mode: remembered here so it survives reconnects -- a fresh
+    // MediaController starts at full volume, so connect() re-applies it.
+    private var muted = false
+
     // MediaController enforces that every call happens on the thread that created it (the app's
     // main thread), so the haptic engine's background polling loop can't touch it directly. These
     // volatiles are written only from the main thread and extrapolated so a background reader gets
@@ -89,7 +93,19 @@ class PlayerController(private val context: Context) {
             cont.invokeOnCancellation { future.cancel(true) }
         }
         mediaController.addListener(listener)
+        mediaController.volume = if (muted) 0f else 1f
         controller = mediaController
+    }
+
+    /**
+     * Silent ("feel only") playback: mutes the player's own output without pausing it, so
+     * position keeps advancing and the haptic engine keeps firing on the real beat grid.
+     * Must be called from the thread that created it (the app's main thread).
+     */
+    @MainThread
+    fun setMuted(muted: Boolean) {
+        this.muted = muted
+        controller?.volume = if (muted) 0f else 1f
     }
 
     /** Must be called from the thread that created it (the app's main thread). */

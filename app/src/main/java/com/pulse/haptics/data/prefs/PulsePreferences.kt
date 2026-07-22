@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.pulse.haptics.data.model.HapticStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -28,6 +29,9 @@ class PulsePreferences(private val context: Context) {
         val LATENCY_OFFSET_MS = intPreferencesKey("latency_offset_ms")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HAPTIC_STYLE = stringPreferencesKey("haptic_style")
+        val SILENT_MODE = booleanPreferencesKey("silent_mode")
+        val WORKOUT_CADENCE = intPreferencesKey("workout_cadence")
     }
 
     val folderUri: Flow<String?> = context.dataStore.data.map { it[Keys.FOLDER_URI] }
@@ -66,5 +70,31 @@ class PulsePreferences(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    // Same name-not-ordinal rationale as themeMode above.
+    val hapticStyle: Flow<HapticStyle> = context.dataStore.data.map { prefs ->
+        prefs[Keys.HAPTIC_STYLE]?.let { name -> HapticStyle.entries.firstOrNull { it.name == name } }
+            ?: HapticStyle.FULL_GROOVE
+    }
+
+    /** Feel-only playback: audio muted, haptics untouched. */
+    val silentMode: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.SILENT_MODE] ?: false }
+
+    /** Target steps-per-minute for workout mode. */
+    val workoutCadence: Flow<Int> =
+        context.dataStore.data.map { it[Keys.WORKOUT_CADENCE] ?: 170 }
+
+    suspend fun setHapticStyle(style: HapticStyle) {
+        context.dataStore.edit { it[Keys.HAPTIC_STYLE] = style.name }
+    }
+
+    suspend fun setSilentMode(value: Boolean) {
+        context.dataStore.edit { it[Keys.SILENT_MODE] = value }
+    }
+
+    suspend fun setWorkoutCadence(value: Int) {
+        context.dataStore.edit { it[Keys.WORKOUT_CADENCE] = value.coerceIn(100, 220) }
     }
 }

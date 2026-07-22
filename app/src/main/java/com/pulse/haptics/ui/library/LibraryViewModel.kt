@@ -12,9 +12,11 @@ import com.pulse.haptics.PulseApplication
 import com.pulse.haptics.audio.HapticAnalysisWorker
 import com.pulse.haptics.data.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Client-side sort/filter applied to the library grid; no persistence required. */
@@ -45,6 +47,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _ui = MutableStateFlow(LibraryUiState())
     val ui: StateFlow<LibraryUiState> = _ui.asStateFlow()
+
+    /**
+     * Song ids whose haptic timeline is already cached. Every scanned song is enqueued for
+     * pre-analysis, so a song absent from this set is pending, not skipped -- which is what
+     * lets the grid render "still working on this one" without a separate progress channel.
+     */
+    val analyzedSongIds: StateFlow<Set<String>> = locator.hapticTimelineRepository
+        .analyzedSongIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     init {
         viewModelScope.launch {

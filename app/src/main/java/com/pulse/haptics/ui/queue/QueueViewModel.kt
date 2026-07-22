@@ -53,6 +53,11 @@ class QueueViewModel(application: Application) : AndroidViewModel(application) {
     val ticks: SharedFlow<HapticEvent> = hapticController.ticks
 
     init {
+        // Mirror the user's haptic style too -- a style that drops events must drop the same
+        // events here, or this screen's equalizer would imply beats that aren't being felt.
+        viewModelScope.launch {
+            locator.preferences.hapticStyle.collectLatest { hapticController.style = it }
+        }
         viewModelScope.launch {
             playbackState.map { it.currentSong }.distinctUntilChanged().collectLatest { song ->
                 hapticController.clearTimeline()

@@ -12,6 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -77,6 +80,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
     val playback by viewModel.playbackState.collectAsState()
     val intensity by viewModel.intensity.collectAsState()
     val hapticStatus by viewModel.hapticStatus.collectAsState()
+    val silentMode by viewModel.silentMode.collectAsState()
 
     // Swipe-down-to-dismiss. The content column below is scrollable, so this can't be an
     // ad-hoc pointerInput on the parent -- it would fight the scroll for every vertical
@@ -236,7 +240,14 @@ fun PlayerScreen(viewModel: PlayerViewModel, onBack: () -> Unit) {
                     onValueChange = viewModel::setIntensity,
                 )
 
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(18.dp))
+
+                FeelOnlyToggle(
+                    active = silentMode,
+                    onToggle = { viewModel.setSilentMode(!silentMode) },
+                )
+
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -589,6 +600,62 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
                 text = if (hasDuration) "−${formatTime(durationMs - (fraction * durationMs).toLong())}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = onSurface.copy(alpha = 0.55f),
+            )
+        }
+    }
+}
+
+/**
+ * Silent-mode toggle: audio muted, haptics untouched -- "listening" through the hand only.
+ * Deliberately a labelled pill rather than a bare mute glyph, because muting the *music* in
+ * a music player is surprising enough to need its name spelled out.
+ */
+@Composable
+private fun FeelOnlyToggle(active: Boolean, onToggle: () -> Unit) {
+    val container by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        },
+        animationSpec = tween(250),
+        label = "feelOnlyContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+        },
+        animationSpec = tween(250),
+        label = "feelOnlyContent",
+    )
+
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(percent = 50))
+                .background(container)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+        ) {
+            Icon(
+                imageVector = if (active) {
+                    Icons.AutoMirrored.Filled.VolumeOff
+                } else {
+                    Icons.AutoMirrored.Filled.VolumeUp
+                },
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (active) "Feel only — sound is off" else "Feel only",
+                style = MaterialTheme.typography.labelMedium,
+                color = content,
+                maxLines = 1,
             )
         }
     }

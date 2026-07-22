@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -93,6 +94,7 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsState()
+    val analyzedIds by viewModel.analyzedSongIds.collectAsState()
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -159,6 +161,7 @@ fun LibraryScreen(
                         SongCard(
                             song = song,
                             index = index,
+                            analyzed = song.id in analyzedIds,
                             onClick = {
                                 playerViewModel.playQueue(displayedSongs, index)
                                 onOpenPlayer()
@@ -444,7 +447,7 @@ private fun FolderEmptyState(onPickFolder: () -> Unit) {
 // ---- Grid ------------------------------------------------------------------
 
 @Composable
-private fun SongCard(song: Song, index: Int, onClick: () -> Unit) {
+private fun SongCard(song: Song, index: Int, analyzed: Boolean, onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -484,7 +487,14 @@ private fun SongCard(song: Song, index: Int, onClick: () -> Unit) {
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(RadiusMd))
                 .gradientArt(song.id),
-        )
+        ) {
+            AnalysisPendingDot(
+                analyzed = analyzed,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp),
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = song.title.ifBlank { "Untitled" },
@@ -501,4 +511,42 @@ private fun SongCard(song: Song, index: Int, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * A small ember dot that breathes on covers whose haptic timeline is still being pre-warmed
+ * in the background, then fades away once the cached analysis lands. Turns the invisible
+ * background work into a quiet promise: no dot means this song's haptics start instantly.
+ */
+@Composable
+private fun AnalysisPendingDot(analyzed: Boolean, modifier: Modifier = Modifier) {
+    val visibility by animateFloatAsState(
+        targetValue = if (analyzed) 0f else 1f,
+        animationSpec = tween(durationMillis = 600),
+        label = "analysisDotVisibility",
+    )
+    if (visibility <= 0.01f) return
+
+    val breathe = rememberInfiniteTransition(label = "analysisDotBreathe")
+    val glow by breathe.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "analysisDotGlow",
+    )
+
+    val ember = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = visibility }
+            .drawBehind {
+                // Halo first, core on top -- reads as a warming coal, not a status LED.
+                drawCircle(color = ember.copy(alpha = 0.35f * glow), radius = size.minDimension)
+                drawCircle(color = ember.copy(alpha = 0.55f + 0.45f * glow))
+            },
+    )
 }

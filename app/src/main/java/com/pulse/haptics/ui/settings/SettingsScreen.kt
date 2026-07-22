@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import com.pulse.haptics.haptics.HapticTier
@@ -96,6 +97,7 @@ fun SettingsScreen(
     val intensity by viewModel.intensity.collectAsState()
     val latencyOffsetMs by viewModel.latencyOffsetMs.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
+    val hapticStyle by viewModel.hapticStyle.collectAsState()
     val profile = viewModel.deviceHapticProfile
 
     Column(
@@ -121,6 +123,8 @@ fun SettingsScreen(
             onPreview = viewModel::previewIntensity,
             onCommit = viewModel::setIntensity,
         )
+
+        HapticStyleCard(style = hapticStyle, onStyleChange = viewModel::setHapticStyle)
 
         BeatTimingTrimCard(
             valueMs = latencyOffsetMs,
@@ -325,6 +329,39 @@ private fun TickFader(
                 .size(width = FaderThumbWidth, height = FaderThumbHeight)
                 .clip(RoundedCornerShape(5.dp))
                 .background(thumbColor),
+        )
+    }
+}
+
+// ---- Haptic style ------------------------------------------------------------
+
+private val StyleOptions = listOf(
+    HapticStyle.FULL_GROOVE to "Groove",
+    HapticStyle.HEARTBEAT to "Heartbeat",
+    HapticStyle.BASSLINE to "Bassline",
+)
+
+@Composable
+private fun HapticStyleCard(style: HapticStyle, onStyleChange: (HapticStyle) -> Unit) {
+    ControlCard {
+        Text(
+            text = "Haptic style",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        CardCaption(
+            when (style) {
+                HapticStyle.FULL_GROOVE -> "Everything the analyzer found — bass, treble, accents"
+                HapticStyle.HEARTBEAT -> "A soft thump once a bar, like a pulse"
+                HapticStyle.BASSLINE -> "Low end only — no treble ticks"
+            },
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        val selectedIndex = StyleOptions.indexOfFirst { it.first == style }.coerceAtLeast(0)
+        SegmentPill(
+            labels = StyleOptions.map { it.second },
+            selectedIndex = selectedIndex,
+            onSelect = { onStyleChange(StyleOptions[it].first) },
         )
     }
 }
@@ -539,8 +576,22 @@ private fun AppearanceCard(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
 
 @Composable
 private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
-    val pillShape = RoundedCornerShape(percent = RadiusFullPercent)
     val selectedIndex = AppearanceOptions.indexOfFirst { it.first == mode }.coerceAtLeast(0)
+    SegmentPill(
+        labels = AppearanceOptions.map { it.second },
+        selectedIndex = selectedIndex,
+        onSelect = { onModeChange(AppearanceOptions[it].first) },
+    )
+}
+
+/** The one segmented control on this screen, shared by Appearance and Haptic style. */
+@Composable
+private fun SegmentPill(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val pillShape = RoundedCornerShape(percent = RadiusFullPercent)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -549,11 +600,11 @@ private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit
             .clip(pillShape)
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
     ) {
-        val segmentWidth = maxWidth / AppearanceOptions.size
+        val segmentWidth = maxWidth / labels.size
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
             animationSpec = spring(dampingRatio = 0.85f, stiffness = 400f),
-            label = "themeSegmentOffset",
+            label = "segmentOffset",
         )
 
         Box(
@@ -566,7 +617,7 @@ private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit
         )
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            AppearanceOptions.forEachIndexed { index, (option, label) ->
+            labels.forEachIndexed { index, label ->
                 val selected = index == selectedIndex
                 val textColor by animateColorAsState(
                     targetValue = if (selected) {
@@ -575,14 +626,14 @@ private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                     },
                     animationSpec = tween(DurationStandardMs),
-                    label = "themeSegmentText",
+                    label = "segmentText",
                 )
                 Box(
                     modifier = Modifier
                         .width(segmentWidth)
                         .height(SegmentPillHeight)
-                        .pointerInput(option) {
-                            detectTapGestures { if (!selected) onModeChange(option) }
+                        .pointerInput(index) {
+                            detectTapGestures { if (!selected) onSelect(index) }
                         },
                     contentAlignment = Alignment.Center,
                 ) {

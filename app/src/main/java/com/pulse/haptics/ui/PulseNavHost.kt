@@ -14,6 +14,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.pulse.haptics.ui.components.BeatGlow
 import com.pulse.haptics.ui.components.Island
 import com.pulse.haptics.ui.library.LibraryScreen
 import com.pulse.haptics.ui.library.LibraryViewModel
@@ -25,6 +26,8 @@ import com.pulse.haptics.ui.search.SearchScreen
 import com.pulse.haptics.ui.search.SearchViewModel
 import com.pulse.haptics.ui.settings.SettingsScreen
 import com.pulse.haptics.ui.settings.SettingsViewModel
+import com.pulse.haptics.ui.workout.WorkoutScreen
+import com.pulse.haptics.ui.workout.WorkoutViewModel
 
 /**
  * Reserved route names for the app's top-level (bottom-nav) destinations plus
@@ -35,11 +38,13 @@ object Routes {
     const val PLAYER = "player"
     const val SEARCH = "search"
     const val QUEUE = "queue"
+    const val WORKOUT = "workout"
     const val SETTINGS = "settings"
 }
 
 /** Top-level destinations that show the floating island. */
-private val IslandRoutes = setOf(Routes.LIBRARY, Routes.SEARCH, Routes.QUEUE, Routes.SETTINGS)
+private val IslandRoutes =
+    setOf(Routes.LIBRARY, Routes.SEARCH, Routes.QUEUE, Routes.WORKOUT, Routes.SETTINGS)
 
 @Composable
 fun PulseNavHost() {
@@ -92,6 +97,14 @@ fun PulseNavHost() {
                     onBack = { navController.popBackStack() },
                 )
             }
+            composable(Routes.WORKOUT) {
+                val workoutViewModel: WorkoutViewModel = viewModel()
+                WorkoutScreen(
+                    viewModel = workoutViewModel,
+                    playerViewModel = playerViewModel,
+                    onOpenPlayer = { navController.navigate(Routes.PLAYER) },
+                )
+            }
             composable(Routes.SETTINGS) {
                 val settingsViewModel: SettingsViewModel = viewModel()
                 SettingsScreen(
@@ -102,6 +115,9 @@ fun PulseNavHost() {
         }
 
         if (showIsland) {
+            // Under the island, over screen content: the whole app breathes on the downbeat.
+            // The Player route is excluded -- its full-bleed background already does this.
+            BeatGlow(ticks = playerViewModel.ticks)
             Island(
                 currentDestination = currentDestination,
                 playback = playback,

@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,6 +37,14 @@ class HapticTimelineRepository(
         val precise = analyzeAndCache(song)
         if (precise != null) emit(precise)
     }.flowOn(Dispatchers.Default)
+
+    /** Live set of song ids whose cached analysis is current -- drives the Library's felt-ready indicator. */
+    fun analyzedSongIds(): Flow<Set<String>> =
+        dao.analyzedSongIds(BeatAnalyzer.ANALYSIS_VERSION).map { it.toSet() }
+
+    /** Live tempo per analyzed song id -- drives workout-mode cadence matching. */
+    fun songBpms(): Flow<Map<String, Float>> =
+        dao.songBpms(BeatAnalyzer.ANALYSIS_VERSION).map { rows -> rows.associate { it.songId to it.bpm } }
 
     /**
      * Decodes, analyzes, and caches the precise timeline for [song].

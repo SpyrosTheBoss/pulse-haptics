@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pulse.haptics.PulseApplication
+import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +33,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    private val _hapticStyle = MutableStateFlow(HapticStyle.FULL_GROOVE)
+    val hapticStyle: StateFlow<HapticStyle> = _hapticStyle.asStateFlow()
+
     init {
+        viewModelScope.launch {
+            locator.preferences.hapticStyle.collectLatest { _hapticStyle.value = it }
+        }
         viewModelScope.launch {
             locator.preferences.hapticIntensity.collectLatest { _intensity.value = it }
         }
@@ -71,5 +78,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         viewModelScope.launch { locator.preferences.setThemeMode(mode) }
+    }
+
+    /** Persisted immediately, like [setThemeMode]: a discrete tap, no drag stream to debounce. */
+    fun setHapticStyle(style: HapticStyle) {
+        _hapticStyle.value = style
+        viewModelScope.launch { locator.preferences.setHapticStyle(style) }
     }
 }

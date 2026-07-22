@@ -1,6 +1,7 @@
 package com.pulse.haptics.haptics
 
 import com.pulse.haptics.data.model.HapticEvent
+import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.model.HapticTimeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,10 @@ class HapticPlaybackController(
 
     @Volatile var intensity: Float = 0.8f
     @Volatile var latencyOffsetMs: Int = -60
+
+    // Applied per event at fire time (not by pre-filtering the timeline), so a style change
+    // mid-song takes effect on the very next beat without touching the timeline or index.
+    @Volatile var style: HapticStyle = HapticStyle.FULL_GROOVE
 
     // Emitted the instant a vibration is actually dispatched to the actuator, so UI that
     // visualizes the beat rides the same event the user feels rather than an independent
@@ -112,10 +117,13 @@ class HapticPlaybackController(
                         }
                     }
                     dueEvents?.forEach { event ->
-                        val effect = composer.compose(event, intensity)
+                        // Style-dropped events emit no tick either: visuals riding the tick
+                        // flow must only ever imply a vibration that actually happened.
+                        val rendered = style.render(event) ?: return@forEach
+                        val effect = composer.compose(rendered, intensity)
                         if (effect != null) {
                             vibrate(effect)
-                            _ticks.tryEmit(event)
+                            _ticks.tryEmit(rendered)
                         }
                     }
                 }

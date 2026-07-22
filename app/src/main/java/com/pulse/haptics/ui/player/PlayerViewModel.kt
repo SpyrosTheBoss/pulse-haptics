@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import com.pulse.haptics.PulseApplication
 import com.pulse.haptics.data.model.HapticEvent
+import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.model.Song
 import com.pulse.haptics.haptics.HapticPlaybackController
 import com.pulse.haptics.playback.PlaybackUiState
@@ -48,6 +49,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _hapticStatus = MutableStateFlow(HapticStatus.IDLE)
     val hapticStatus: StateFlow<HapticStatus> = _hapticStatus.asStateFlow()
 
+    private val _hapticStyle = MutableStateFlow(HapticStyle.FULL_GROOVE)
+    val hapticStyle: StateFlow<HapticStyle> = _hapticStyle.asStateFlow()
+
+    private val _silentMode = MutableStateFlow(false)
+    val silentMode: StateFlow<Boolean> = _silentMode.asStateFlow()
+
     private var connected = false
 
     init {
@@ -70,6 +77,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             locator.preferences.latencyOffsetMs.collectLatest {
                 _latencyOffsetMs.value = it
                 hapticController.latencyOffsetMs = it
+            }
+        }
+        viewModelScope.launch {
+            locator.preferences.hapticStyle.collectLatest {
+                _hapticStyle.value = it
+                hapticController.style = it
+            }
+        }
+        viewModelScope.launch {
+            locator.preferences.silentMode.collectLatest {
+                _silentMode.value = it
+                player.setMuted(it)
             }
         }
         viewModelScope.launch {
@@ -135,6 +154,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _latencyOffsetMs.value = value
         hapticController.latencyOffsetMs = value
         viewModelScope.launch { locator.preferences.setLatencyOffsetMs(value) }
+    }
+
+    fun setHapticStyle(style: HapticStyle) {
+        _hapticStyle.value = style
+        hapticController.style = style
+        viewModelScope.launch { locator.preferences.setHapticStyle(style) }
+    }
+
+    fun setSilentMode(enabled: Boolean) {
+        _silentMode.value = enabled
+        player.setMuted(enabled)
+        viewModelScope.launch { locator.preferences.setSilentMode(enabled) }
     }
 
     override fun onCleared() {
