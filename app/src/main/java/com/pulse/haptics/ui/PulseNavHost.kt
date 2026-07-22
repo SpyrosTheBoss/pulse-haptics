@@ -132,6 +132,9 @@ fun PulseNavHost() {
                     }
                 },
                 onChipClick = { navController.navigate(Routes.PLAYER) },
+                onTogglePlayPause = playerViewModel::togglePlayPause,
+                onSkipPrevious = playerViewModel::skipPrevious,
+                onSkipNext = playerViewModel::skipNext,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
