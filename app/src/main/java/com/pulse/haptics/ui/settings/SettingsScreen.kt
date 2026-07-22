@@ -129,7 +129,11 @@ fun SettingsScreen(
             onCommit = viewModel::setIntensity,
         )
 
-        HapticStyleCard(style = hapticStyle, onStyleChange = viewModel::setHapticStyle)
+        HapticStyleCard(
+            style = hapticStyle,
+            profile = profile,
+            onStyleChange = viewModel::setHapticStyle,
+        )
 
         BeatTimingTrimCard(
             valueMs = latencyOffsetMs,
@@ -137,7 +141,7 @@ fun SettingsScreen(
             onCommit = viewModel::setLatencyOffsetMs,
         )
 
-        AppearanceCard(mode = themeMode, onModeChange = viewModel::setThemeMode)
+        AppearanceCard(mode = themeMode, profile = profile, onModeChange = viewModel::setThemeMode)
 
         DeviceInfoCard(profile = profile)
 
@@ -345,7 +349,11 @@ private val StyleOptions = listOf(
 )
 
 @Composable
-private fun HapticStyleCard(style: HapticStyle, onStyleChange: (HapticStyle) -> Unit) {
+private fun HapticStyleCard(
+    style: HapticStyle,
+    profile: DeviceHapticProfile,
+    onStyleChange: (HapticStyle) -> Unit,
+) {
     ControlCard {
         Text(
             text = "Haptic style",
@@ -364,6 +372,7 @@ private fun HapticStyleCard(style: HapticStyle, onStyleChange: (HapticStyle) -> 
         SegmentPill(
             labels = StyleOptions.map { it.second },
             selectedIndex = selectedIndex,
+            profile = profile,
             onSelect = { onStyleChange(StyleOptions[it].first) },
         )
     }
@@ -557,7 +566,11 @@ private val AppearanceOptions = listOf(
 )
 
 @Composable
-private fun AppearanceCard(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
+private fun AppearanceCard(
+    mode: ThemeMode,
+    profile: DeviceHapticProfile,
+    onModeChange: (ThemeMode) -> Unit,
+) {
     ControlCard {
         Text(
             text = "Appearance",
@@ -565,16 +578,21 @@ private fun AppearanceCard(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.height(16.dp))
-        ThemeModeSegments(mode = mode, onModeChange = onModeChange)
+        ThemeModeSegments(mode = mode, profile = profile, onModeChange = onModeChange)
     }
 }
 
 @Composable
-private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit) {
+private fun ThemeModeSegments(
+    mode: ThemeMode,
+    profile: DeviceHapticProfile,
+    onModeChange: (ThemeMode) -> Unit,
+) {
     val selectedIndex = AppearanceOptions.indexOfFirst { it.first == mode }.coerceAtLeast(0)
     SegmentPill(
         labels = AppearanceOptions.map { it.second },
         selectedIndex = selectedIndex,
+        profile = profile,
         onSelect = { onModeChange(AppearanceOptions[it].first) },
     )
 }
@@ -584,6 +602,7 @@ private fun ThemeModeSegments(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit
 private fun SegmentPill(
     labels: List<String>,
     selectedIndex: Int,
+    profile: DeviceHapticProfile,
     onSelect: (Int) -> Unit,
 ) {
     val pillShape = RoundedCornerShape(percent = RadiusFullPercent)
@@ -634,7 +653,14 @@ private fun SegmentPill(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { if (!selected) onSelect(index) },
+                        ) {
+                            if (!selected) {
+                                // Confirm the switch in the hand -- a crisp tap, the same
+                                // preview actuator the faders use.
+                                profile.previewPulse(0.7f)
+                                onSelect(index)
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
