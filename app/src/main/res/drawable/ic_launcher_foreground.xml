@@ -1,14 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pulse app icon, foreground layer: "Bloom", a hot ember core with the
+  vibration radiating outward and fading as it travels, the shape of one
+  haptic event (a sharp hit, then echoes dying away).
+
+  All geometry sits within radius 33 of center (54,54), Android's adaptive
+  icon safe zone (inner 66dp of the 108dp canvas), so nothing here is lost
+  to a launcher's circle/squircle/teardrop mask.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Outermost ring: the vibration nearly spent. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M24,54 L38,54 L46,30 L58,78 L68,54 L84,54"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillAlpha="0" />
+        android:pathData="M22,54 A32,32 0 1,0 86,54 A32,32 0 1,0 22,54 Z"
+        android:strokeColor="#F5EDE6"
+        android:strokeAlpha="0.14"
+        android:strokeWidth="1.8"
+        android:fillColor="#00000000" />
+
+    <!-- Middle ring. -->
+    <path
+        android:pathData="M30,54 A24,24 0 1,0 78,54 A24,24 0 1,0 30,54 Z"
+        android:strokeColor="#F5EDE6"
+        android:strokeAlpha="0.30"
+        android:strokeWidth="2.2"
+        android:fillColor="#00000000" />
+
+    <!-- Innermost ring: still hot, closest to the strike. -->
+    <path
+        android:pathData="M38,54 A16,16 0 1,0 70,54 A16,16 0 1,0 38,54 Z"
+        android:strokeColor="#FF9A63"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="2.8"
+        android:fillColor="#00000000" />
+
+    <!-- Soft glow behind the core. -->
+    <path android:pathData="M37,54 A17,17 0 1,0 71,54 A17,17 0 1,0 37,54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="17"
+                android:startColor="#8CFF8A5C"
+                android:endColor="#00FF8A5C" />
+        </aapt:attr>
+    </path>
+
+    <!-- The core: the ember itself. -->
+    <path android:pathData="M47,54 A7,7 0 1,0 61,54 A7,7 0 1,0 47,54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="52.5"
+                android:centerY="52.5"
+                android:gradientRadius="7.5"
+                android:startColor="#FFE6C4"
+                android:centerColor="#FF9A63"
+                android:endColor="#D1502B" />
+        </aapt:attr>
+    </path>
 </vector>
