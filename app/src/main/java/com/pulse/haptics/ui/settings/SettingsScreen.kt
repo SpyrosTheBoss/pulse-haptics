@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.pulse.haptics.audio.LibraryAnalysisRunner
 import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
@@ -98,6 +101,8 @@ fun SettingsScreen(
     val latencyOffsetMs by viewModel.latencyOffsetMs.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val hapticStyle by viewModel.hapticStyle.collectAsState()
+    val runnerState by viewModel.analysisRunnerState.collectAsState()
+    val coverage by viewModel.analysisCoverage.collectAsState()
     val profile = viewModel.deviceHapticProfile
 
     Column(
@@ -135,6 +140,13 @@ fun SettingsScreen(
         AppearanceCard(mode = themeMode, onModeChange = viewModel::setThemeMode)
 
         DeviceInfoCard(profile = profile)
+
+        ExperimentalCard(
+            runnerState = runnerState,
+            coverage = coverage,
+            onStart = viewModel::startFullAnalysis,
+            onCancel = viewModel::cancelFullAnalysis,
+        )
     }
 }
 
@@ -644,6 +656,91 @@ private fun SegmentPill(
                     )
                 }
             }
+        }
+    }
+}
+
+// ---- Experimental ------------------------------------------------------------
+
+/**
+ * The Experimental zone: one card at the bottom of the panel, visibly marked, for features
+ * that trade politeness for power. First resident: a full-library analysis sweep that runs
+ * right now, ignoring the pre-warm queue's battery/playback etiquette, so a fresh library
+ * can be made felt-ready in one sitting.
+ */
+@Composable
+private fun ExperimentalCard(
+    runnerState: LibraryAnalysisRunner.State,
+    coverage: Pair<Int, Int>,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val (analyzedCount, totalCount) = coverage
+    val running = runnerState is LibraryAnalysisRunner.State.Running
+
+    ControlCard {
+        CardHeader(title = "Experimental", readout = "BETA")
+        CardCaption("Pre-compute the beat map for every song at full speed — may warm the phone")
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Coverage bar: how much of the library is felt-ready right now, whoever did the work.
+        val fraction = if (totalCount > 0) analyzedCount.toFloat() / totalCount else 0f
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(percent = RadiusFullPercent))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction)
+                    .clip(RoundedCornerShape(percent = RadiusFullPercent))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = when (runnerState) {
+                is LibraryAnalysisRunner.State.Running ->
+                    "Analyzing “${runnerState.currentTitle}” — ${runnerState.done + 1} of ${runnerState.total}"
+                is LibraryAnalysisRunner.State.Finished ->
+                    if (runnerState.attempted == 0) {
+                        "Everything is already analyzed"
+                    } else {
+                        "Done — ${runnerState.analyzed} of ${runnerState.attempted} songs analyzed"
+                    }
+                LibraryAnalysisRunner.State.Idle ->
+                    "$analyzedCount of $totalCount songs felt-ready"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Surface(
+            onClick = { if (running) onCancel() else onStart() },
+            shape = RoundedCornerShape(percent = RadiusFullPercent),
+            color = if (running) {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            },
+            contentColor = if (running) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.background
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = if (running) "Stop" else "Analyze everything now",
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.padding(vertical = 14.dp),
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.pulse.haptics.di
 
 import android.content.Context
 import com.pulse.haptics.audio.HapticTimelineRepository
+import com.pulse.haptics.audio.LibraryAnalysisRunner
 import com.pulse.haptics.data.db.PulseDatabase
 import com.pulse.haptics.data.library.MusicLibraryRepository
 import com.pulse.haptics.data.model.Song
@@ -9,6 +10,9 @@ import com.pulse.haptics.data.prefs.PulsePreferences
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import com.pulse.haptics.haptics.HapticComposer
 import com.pulse.haptics.playback.PlayerController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +43,15 @@ class ServiceLocator(context: Context) {
 
     val hapticTimelineRepository: HapticTimelineRepository by lazy {
         HapticTimelineRepository(appContext, PulseDatabase.get(appContext).hapticTimelineDao())
+    }
+
+    // App-scoped (not a ViewModel's scope) so an in-flight full-library sweep survives
+    // navigating away from the Settings screen that started it.
+    val libraryAnalysisRunner: LibraryAnalysisRunner by lazy {
+        LibraryAnalysisRunner(
+            repository = hapticTimelineRepository,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
     }
 
     val deviceHapticProfile: DeviceHapticProfile by lazy { DeviceHapticProfile(appContext) }

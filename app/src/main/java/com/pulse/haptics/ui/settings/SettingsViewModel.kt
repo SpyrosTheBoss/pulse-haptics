@@ -4,13 +4,17 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pulse.haptics.PulseApplication
+import com.pulse.haptics.audio.LibraryAnalysisRunner
 import com.pulse.haptics.data.model.HapticStyle
 import com.pulse.haptics.data.prefs.ThemeMode
 import com.pulse.haptics.haptics.DeviceHapticProfile
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -35,6 +39,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _hapticStyle = MutableStateFlow(HapticStyle.FULL_GROOVE)
     val hapticStyle: StateFlow<HapticStyle> = _hapticStyle.asStateFlow()
+
+    /** Live state of the Experimental zone's full-library analysis sweep. */
+    val analysisRunnerState: StateFlow<LibraryAnalysisRunner.State> =
+        locator.libraryAnalysisRunner.state
+
+    /** Library-wide analysis coverage backing the Experimental card's progress readout. */
+    val analysisCoverage: StateFlow<Pair<Int, Int>> = combine(
+        locator.hapticTimelineRepository.analyzedSongIds(),
+        locator.librarySongs,
+    ) { analyzed, songs -> songs.count { it.id in analyzed } to songs.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0 to 0)
 
     init {
         viewModelScope.launch {
@@ -84,5 +99,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setHapticStyle(style: HapticStyle) {
         _hapticStyle.value = style
         viewModelScope.launch { locator.preferences.setHapticStyle(style) }
+    }
+
+    fun startFullAnalysis() {
+        locator.libraryAnalysisRunner.start(locator.librarySongs.value)
+    }
+
+    fun cancelFullAnalysis() {
+        locator.libraryAnalysisRunner.cancel()
     }
 }
