@@ -25,10 +25,14 @@ import kotlinx.coroutines.launch
  */
 class LibraryAnalysisRunner(
     private val repository: HapticTimelineRepository,
+    private val librarySongs: StateFlow<List<Song>>,
     private val scope: CoroutineScope,
 ) {
     sealed interface State {
         data object Idle : State
+
+        /** Button was pressed before the library scan finished; waiting for songs to land. */
+        data object Preparing : State
 
         /** [done] counts songs finished *by this sweep*; [total] is what the sweep set out to do. */
         data class Running(val done: Int, val total: Int, val currentTitle: String) : State
@@ -42,10 +46,16 @@ class LibraryAnalysisRunner(
 
     private var job: Job? = null
 
-    /** Starts a sweep over whatever in [songs] isn't cached yet. No-op while one is running. */
-    fun start(songs: List<Song>) {
+    /** Starts a sweep over whatever isn't cached yet. No-op while one is running. */
+    fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
+            // The library list is populated by an async SAF scan on app start. Pressing the
+            // button before that scan lands used to read an empty list and conclude
+            // "everything is analyzed" -- so wait for a non-empty scan instead of trusting
+            // a snapshot. (Cancellable via the same Stop button if there's truly no folder.)
+            _state.value = State.Preparing
+            val songs = librarySongs.first { it.isNotEmpty() }
             val analyzed = repository.analyzedSongIds().first()
             val pending = songs.filter { it.id !in analyzed }
             if (pending.isEmpty()) {

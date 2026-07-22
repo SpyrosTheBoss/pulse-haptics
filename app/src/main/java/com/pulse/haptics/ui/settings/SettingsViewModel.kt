@@ -102,7 +102,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startFullAnalysis() {
-        locator.libraryAnalysisRunner.start(locator.librarySongs.value)
+        locator.libraryAnalysisRunner.start()
     }
 
     fun cancelFullAnalysis() {

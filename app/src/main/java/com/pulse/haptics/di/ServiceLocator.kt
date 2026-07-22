@@ -50,6 +50,7 @@ class ServiceLocator(context: Context) {
     val libraryAnalysisRunner: LibraryAnalysisRunner by lazy {
         LibraryAnalysisRunner(
             repository = hapticTimelineRepository,
+            librarySongs = librarySongs,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
     }

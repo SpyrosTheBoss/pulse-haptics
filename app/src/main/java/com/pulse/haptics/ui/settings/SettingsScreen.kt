@@ -676,7 +676,8 @@ private fun ExperimentalCard(
     onCancel: () -> Unit,
 ) {
     val (analyzedCount, totalCount) = coverage
-    val running = runnerState is LibraryAnalysisRunner.State.Running
+    val running = runnerState is LibraryAnalysisRunner.State.Running ||
+        runnerState is LibraryAnalysisRunner.State.Preparing
 
     ControlCard {
         CardHeader(title = "Experimental", readout = "BETA")
@@ -703,6 +704,7 @@ private fun ExperimentalCard(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = when (runnerState) {
+                LibraryAnalysisRunner.State.Preparing -> "Waiting for the library scan…"
                 is LibraryAnalysisRunner.State.Running ->
                     "Analyzing “${runnerState.currentTitle}” — ${runnerState.done + 1} of ${runnerState.total}"
                 is LibraryAnalysisRunner.State.Finished ->
