@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -259,13 +261,11 @@ private fun BreathingBackground(
     val targetAmplitude = when (status) {
         HapticStatus.IDLE -> 0f
         HapticStatus.ANALYZING -> 0f
-        HapticStatus.REFINING -> 0.030f
         HapticStatus.READY -> 0.045f
     }
     val targetSaturation = when (status) {
         HapticStatus.IDLE -> 0.40f
         HapticStatus.ANALYZING -> 0.75f
-        HapticStatus.REFINING -> 0.92f
         HapticStatus.READY -> 1.05f
     }
     val amplitude by animateFloatAsState(
@@ -381,7 +381,6 @@ private fun HapticStatusPill(
     val text = when (status) {
         HapticStatus.IDLE -> ""
         HapticStatus.ANALYZING -> "Finding the beat…"
-        HapticStatus.REFINING -> "Haptics on · refining timing"
         HapticStatus.READY -> "Locked to the beat"
     }
 
@@ -438,7 +437,7 @@ private fun MiniEqualizer(
     status: HapticStatus,
     ticks: kotlinx.coroutines.flow.SharedFlow<com.pulse.haptics.data.model.HapticEvent>,
 ) {
-    val live = status == HapticStatus.REFINING || status == HapticStatus.READY
+    val live = status == HapticStatus.READY
 
     var beat by remember { mutableStateOf(false) }
     LaunchedEffect(ticks) {
@@ -536,32 +535,34 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
                     if (!hasDuration) {
                         Modifier
                     } else {
+                        // A single gesture loop covering both tap-to-seek and drag, rather than
+                        // two separate detectHorizontalDragGestures/detectTapGestures blocks --
+                        // stacked detectors race for the same pointer stream and their
+                        // down/up bookkeeping fights over who owns the gesture. That race is
+                        // mostly invisible with a real finger's dense stream of small move
+                        // events, but scrcpy's mouse-simulated touch sends coarser, less
+                        // frequent moves and reliably tripped it, making drags feel like they
+                        // kept getting cut short instead of tracking the cursor.
                         Modifier.pointerInput(durationMs) {
                             widthPx = size.width.toFloat()
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    pressed = true
-                                    dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
-                                },
-                                onDragEnd = {
-                                    pressed = false
-                                    dragFraction?.let { onSeek((it * durationMs).toLong()) }
-                                    dragFraction = null
-                                },
-                                onDragCancel = {
-                                    pressed = false
-                                    dragFraction = null
-                                },
-                                onHorizontalDrag = { change, delta ->
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                pressed = true
+                                dragFraction = (down.position.x / widthPx).coerceIn(0f, 1f)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
                                     change.consume()
-                                    dragFraction = ((dragFraction ?: committed) + delta / widthPx)
-                                        .coerceIn(0f, 1f)
-                                },
-                            )
-                        }.pointerInput(durationMs) {
-                            widthPx = size.width.toFloat()
-                            detectTapGestures { offset ->
-                                onSeek(((offset.x / widthPx).coerceIn(0f, 1f) * durationMs).toLong())
+                                    dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
+                                }
+                                pressed = false
+                                dragFraction?.let { onSeek((it * durationMs).toLong()) }
+                                dragFraction = null
                             }
                         }
                     },

@@ -116,7 +116,6 @@ fun PulseNavHost() {
                     }
                 },
                 onChipClick = { navController.navigate(Routes.PLAYER) },
-                onTogglePlayPause = playerViewModel::togglePlayPause,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

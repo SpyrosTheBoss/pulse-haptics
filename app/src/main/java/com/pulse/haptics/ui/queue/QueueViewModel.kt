@@ -58,6 +58,7 @@ class QueueViewModel(application: Application) : AndroidViewModel(application) {
                 hapticController.clearTimeline()
                 if (song == null) return@collectLatest
                 locator.hapticTimelineRepository.timelineFlow(song).collectLatest { timeline ->
+                    if (!timeline.precise) return@collectLatest
                     hapticController.setTimeline(timeline, player.currentPositionMs())
                 }
             }

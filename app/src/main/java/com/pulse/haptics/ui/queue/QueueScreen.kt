@@ -119,6 +119,7 @@ fun QueueScreen(viewModel: QueueViewModel, onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .padding(top = topInset, bottom = IslandContentBottomPadding),
         ) {
             ScreenTitle()
@@ -128,7 +129,9 @@ fun QueueScreen(viewModel: QueueViewModel, onBack: () -> Unit) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(top = topInset, bottom = IslandContentBottomPadding),
     ) {
         item(key = "title") { ScreenTitle() }

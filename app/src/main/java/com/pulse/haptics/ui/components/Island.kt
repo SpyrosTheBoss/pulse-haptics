@@ -85,7 +85,6 @@ fun Island(
     ticks: SharedFlow<HapticEvent>,
     onNavigate: (String) -> Unit,
     onChipClick: () -> Unit,
-    onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val song = playback.currentSong
@@ -158,7 +157,6 @@ fun Island(
                         },
                         ticks = ticks,
                         onClick = onChipClick,
-                        onTogglePlayPause = onTogglePlayPause,
                     )
                     Box(
                         modifier = Modifier
@@ -185,9 +183,12 @@ fun Island(
 /**
  * Now-playing chip: a progress ring around the song's own generated cover.
  *
- * Tapping the cover opens the full Player; tapping the centered glyph toggles playback.
- * Both live in the same 46dp circle, so the glyph gets the inner hit area and the ring/cover
- * takes the rest.
+ * The whole 46dp circle opens the full Player -- play/pause lives on the Player's own
+ * transport row. An earlier version also made the centered glyph toggle playback in place,
+ * but that inner hit area covered most of the chip's visible surface, leaving only a
+ * sliver of ring as the actual "open player" target. Splitting the two actions back apart
+ * (as the pre-redesign MiniPlayer's dedicated, non-overlapping play button did) is what
+ * makes tapping the chip reliably reopen the Player.
  */
 @Composable
 private fun CoverChip(
@@ -196,7 +197,6 @@ private fun CoverChip(
     progress: Float,
     ticks: SharedFlow<HapticEvent>,
     onClick: () -> Unit,
-    onTogglePlayPause: () -> Unit,
 ) {
     // Driven off the real haptic tick rather than an infinite animation, so the chip visibly
     // beats in lockstep with what the hand feels.
@@ -252,8 +252,7 @@ private fun CoverChip(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(gradientArtBrushRadial(seed))
-                .clickable(onClick = onTogglePlayPause),
+                .background(gradientArtBrushRadial(seed)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
