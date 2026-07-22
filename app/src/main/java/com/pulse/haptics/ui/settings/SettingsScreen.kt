@@ -32,8 +32,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -621,6 +623,24 @@ private fun SegmentPill(
             label = "segmentOffset",
         )
 
+        // Tick as the sliding indicator crosses each segment, so a far-left-to-far-right jump
+        // is felt travelling over the ones in between -- a light tick for each segment passed,
+        // a stronger one as it lands on the destination. Driven off the real animated offset
+        // (not the tap) so the ticks stay in step with what the eye sees sliding.
+        var lastTickedIndex by remember { mutableStateOf(selectedIndex) }
+        LaunchedEffect(selectedIndex) {
+            snapshotFlow {
+                val w = segmentWidth.value
+                if (w > 0f) (indicatorOffset.value / w).roundToInt().coerceIn(0, labels.lastIndex)
+                else selectedIndex
+            }.collect { crossed ->
+                if (crossed != lastTickedIndex) {
+                    lastTickedIndex = crossed
+                    profile.previewPulse(if (crossed == selectedIndex) 0.7f else 0.4f)
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -654,12 +674,9 @@ private fun SegmentPill(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            if (!selected) {
-                                // Confirm the switch in the hand -- a crisp tap, the same
-                                // preview actuator the faders use.
-                                profile.previewPulse(0.7f)
-                                onSelect(index)
-                            }
+                            // Haptics are driven off the indicator's travel above (a tick per
+                            // segment crossed, landing on the destination), not fired here.
+                            if (!selected) onSelect(index)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
